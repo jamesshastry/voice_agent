@@ -6,7 +6,7 @@ FOR. Reference for "why is this seam here?"
 
 ## North star
 
-A personal voice AI concierge along the lines of [19pine.ai](https://www.19pine.ai/).
+A personal voice AI concierge.
 The user describes a goal in plain language; the agent does the
 real-world work — calling businesses, navigating IVRs, negotiating with
 humans, filling forms, capturing outcomes — and reports back.
