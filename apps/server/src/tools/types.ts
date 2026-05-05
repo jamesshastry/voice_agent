@@ -1,0 +1,25 @@
+import type { z, ZodTypeAny } from 'zod';
+
+/**
+ * A Tool is a self-contained capability an agent can invoke.
+ * Tools are registered in src/tools/index.ts.
+ *
+ * Agents declare which tool names they're allowed to call (capability ACL).
+ * The runtime looks up the tool by name and executes it.
+ */
+
+export interface ToolContext {
+  userId: string;
+  taskId?: string;
+  taskTargetId?: string;
+  conversationId?: string;
+}
+
+export interface ToolDef<S extends ZodTypeAny = ZodTypeAny, R = unknown> {
+  name: string;
+  description: string;
+  schema: S;
+  execute(args: z.infer<S>, ctx: ToolContext): Promise<R>;
+}
+
+export type AnyToolDef = ToolDef<ZodTypeAny, unknown>;

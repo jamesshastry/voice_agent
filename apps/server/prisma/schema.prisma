@@ -1,0 +1,183 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// =============================================================================
+// User (single seeded user in v1; multi-user later)
+// =============================================================================
+
+model User {
+  id          String   @id @default(cuid())
+  name        String
+  phoneE164   String   @unique
+  email       String?
+  createdAt   DateTime @default(now())
+
+  credentials UserCredentials?
+  targets     Target[]
+  tasks       Task[]
+}
+
+model UserCredentials {
+  id                    String   @id @default(cuid())
+  userId                String   @unique
+  dob                   String?
+  insuranceProvider     String?
+  insuranceMemberId     String?
+  defaultReasonForVisit String?
+  extra                 String?  // JSON; SQLite has no native Json
+  updatedAt             DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// =============================================================================
+// Target (polymorphic: person OR business)
+// =============================================================================
+
+model Target {
+  id        String   @id @default(cuid())
+  userId    String
+  kind      String   // "person" | "business"
+  name      String
+  phoneE164 String
+  email     String?  // person only
+  ivrHints  String?  // business only
+  hours     String?  // business only
+  notes     String?
+  createdAt DateTime @default(now())
+
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  taskTargets TaskTarget[]
+
+  @@unique([userId, phoneE164])
+  @@index([userId, kind])
+}
+
+// =============================================================================
+// Task (polymorphic via kind, dispatched to playbook)
+// =============================================================================
+
+model Task {
+  id               String    @id @default(cuid())
+  userId           String
+  kind             String    // "group_coordination" | "doctor_appointment"
+  title            String
+  context          String
+  params           String    // JSON; per-kind shape
+  status           String    @default("PENDING")
+  resultSummary    String?
+  resultStructured String?   // JSON
+  createdAt        DateTime  @default(now())
+  startedAt        DateTime?
+  completedAt      DateTime?
+  timeoutAt        DateTime
+
+  user    User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  targets TaskTarget[]
+
+  @@index([userId, status])
+  @@index([status, timeoutAt])
+}
+
+model TaskTarget {
+  id             String    @id @default(cuid())
+  taskId         String
+  targetId       String
+  playbookParams String    // JSON; per-kind shape (e.g. { ask: "..." })
+  status         String    @default("PENDING") // PENDING|CONTACTING|RESPONDED|UNREACHABLE|OPTED_OUT
+  attemptCount   Int       @default(0)
+  lastActionAt   DateTime?
+
+  task          Task           @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  target        Target         @relation(fields: [targetId], references: [id])
+  attempts      CallAttempt[]
+  messages      Message[]
+  responses     Response[]
+  conversations Conversation[]
+
+  @@unique([taskId, targetId])
+  @@index([taskId, status])
+}
+
+// =============================================================================
+// Call + SMS + Response
+// =============================================================================
+
+model CallAttempt {
+  id             String    @id @default(cuid())
+  taskTargetId   String
+  direction      String    // "outbound" | "inbound"
+  twilioCallSid  String?   @unique
+  outcome        String    @default("IN_PROGRESS") // IN_PROGRESS|COMPLETED|NO_ANSWER|VOICEMAIL|BUSY|FAILED|DECLINED
+  startedAt      DateTime  @default(now())
+  endedAt        DateTime?
+  conversationId String?
+
+  taskTarget   TaskTarget    @relation(fields: [taskTargetId], references: [id], onDelete: Cascade)
+  conversation Conversation? @relation(fields: [conversationId], references: [id])
+
+  @@index([taskTargetId, outcome])
+}
+
+model Message {
+  id           String   @id @default(cuid())
+  taskTargetId String
+  direction    String   // "outbound" | "inbound"
+  body         String
+  twilioMsgSid String?  @unique
+  status       String   // queued|sent|delivered|failed|received
+  createdAt    DateTime @default(now())
+
+  taskTarget TaskTarget @relation(fields: [taskTargetId], references: [id], onDelete: Cascade)
+
+  @@index([taskTargetId])
+}
+
+model Response {
+  id           String   @id @default(cuid())
+  taskTargetId String
+  payload      String   // JSON; schema per task.kind
+  source       String   // "voice" | "sms"
+  capturedAt   DateTime @default(now())
+
+  taskTarget TaskTarget @relation(fields: [taskTargetId], references: [id], onDelete: Cascade)
+
+  @@index([taskTargetId])
+}
+
+// =============================================================================
+// Conversation + Turn (unified history; substrate for memory)
+// =============================================================================
+
+model Conversation {
+  id           String    @id @default(cuid())
+  taskTargetId String?
+  channel      String    // "voice_outbound" | "voice_inbound" | "web_realtime" | "sms"
+  startedAt    DateTime  @default(now())
+  endedAt      DateTime?
+
+  taskTarget   TaskTarget?   @relation(fields: [taskTargetId], references: [id], onDelete: SetNull)
+  turns        Turn[]
+  callAttempts CallAttempt[]
+
+  @@index([taskTargetId])
+}
+
+model Turn {
+  id             String   @id @default(cuid())
+  conversationId String
+  role           String   // "user" | "agent" | "system"
+  text           String?
+  toolCall       String?  // JSON
+  at             DateTime @default(now())
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, at])
+}

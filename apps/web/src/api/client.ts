@@ -1,0 +1,126 @@
+/**
+ * Typed REST client. Reads VITE_API_BASE_URL at build time;
+ * defaults to '' (same-origin via Vite proxy in dev).
+ */
+
+const BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
+
+async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init?.headers ?? {}),
+    },
+  });
+  if (!res.ok) {
+    let body: unknown;
+    try {
+      body = await res.json();
+    } catch {
+      body = await res.text();
+    }
+    throw new ApiError(res.status, body);
+  }
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}
+
+export class ApiError extends Error {
+  constructor(public status: number, public body: unknown) {
+    super(`API ${status}`);
+  }
+}
+
+// ─── Types (kept loose; mirror server-side Prisma types) ─────────────────────
+
+export interface User {
+  id: string;
+  name: string;
+  phoneE164: string;
+  email: string | null;
+}
+
+export interface Credentials {
+  dob?: string;
+  insuranceProvider?: string;
+  insuranceMemberId?: string;
+  defaultReasonForVisit?: string;
+  extra?: Record<string, string>;
+}
+
+export interface Target {
+  id: string;
+  kind: 'person' | 'business';
+  name: string;
+  phoneE164: string;
+  email: string | null;
+  ivrHints: string | null;
+  hours: string | null;
+  notes: string | null;
+}
+
+export interface Task {
+  id: string;
+  kind: string;
+  title: string;
+  context: string;
+  params: string;
+  status: string;
+  resultSummary: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  timeoutAt: string;
+  targets?: TaskTargetWithTarget[];
+}
+
+export interface TaskTargetWithTarget {
+  id: string;
+  taskId: string;
+  targetId: string;
+  status: string;
+  attemptCount: number;
+  playbookParams: string;
+  target: Target;
+  attempts?: unknown[];
+  messages?: unknown[];
+  responses?: unknown[];
+}
+
+// ─── Endpoints ───────────────────────────────────────────────────────────────
+
+export const api = {
+  me: () => req<{ user: User | null; credentials: Credentials | null }>('/api/me'),
+  updateCredentials: (creds: Credentials) =>
+    req<{ ok: true }>('/api/me/credentials', {
+      method: 'PUT',
+      body: JSON.stringify(creds),
+    }),
+
+  listTargets: (kind?: 'person' | 'business') =>
+    req<Target[]>(`/api/targets${kind ? `?kind=${kind}` : ''}`),
+  createTarget: (data: Omit<Target, 'id'>) =>
+    req<Target>('/api/targets', { method: 'POST', body: JSON.stringify(data) }),
+  updateTarget: (id: string, data: Partial<Omit<Target, 'id'>>) =>
+    req<Target>(`/api/targets/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteTarget: (id: string) =>
+    req<void>(`/api/targets/${id}`, { method: 'DELETE' }),
+
+  listTasks: () => req<Task[]>('/api/tasks'),
+  getTask: (id: string) => req<Task>(`/api/tasks/${id}`),
+  createTask: (data: {
+    kind: string;
+    title: string;
+    context: string;
+    params: Record<string, unknown>;
+    targets: Array<{ targetId: string; playbookParams: Record<string, unknown> }>;
+  }) => req<Task>('/api/tasks', { method: 'POST', body: JSON.stringify(data) }),
+  cancelTask: (id: string) => req<void>(`/api/tasks/${id}`, { method: 'DELETE' }),
+
+  createOrchestratorSession: () =>
+    req<{ session: { client_secret: { value: string }; id: string; model: string } }>(
+      '/api/sessions/orchestrator',
+      { method: 'POST' },
+    ),
+};

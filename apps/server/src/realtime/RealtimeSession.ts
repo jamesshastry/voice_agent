@@ -1,0 +1,155 @@
+import WebSocket from 'ws';
+import { config } from '../config.js';
+import type { AgentDef } from '../agents/types.js';
+import { getToolsByName } from '../tools/index.js';
+import type { ToolContext } from '../tools/types.js';
+
+/**
+ * Wraps an OpenAI Realtime API server-side WebSocket session.
+ *
+ * Used by MediaBridge for outbound/inbound phone calls (we proxy audio
+ * through ourselves). Browser clients use a different flow — the browser
+ * connects to OpenAI directly via WebRTC using an ephemeral token from
+ * /api/sessions/orchestrator.
+ *
+ * v1 minimal implementation: connects, sends session config, exposes
+ * audio in/out callbacks and tool-call dispatch. Full conversation
+ * lifecycle (interruption, tool result threading, error recovery) lands
+ * incrementally.
+ */
+
+export interface RealtimeSessionOpts {
+  agent: AgentDef;
+  toolContext: ToolContext;
+  onAudioOut: (pcm16: Buffer) => void;
+  onTranscriptDelta?: (role: 'user' | 'agent', text: string) => void;
+  onToolCalled?: (name: string, args: unknown) => void;
+  onEnded?: () => void;
+}
+
+export class RealtimeSession {
+  private ws: WebSocket | null = null;
+  private opts: RealtimeSessionOpts;
+
+  constructor(opts: RealtimeSessionOpts) {
+    this.opts = opts;
+  }
+
+  async connect(): Promise<void> {
+    const url = `wss://api.openai.com/v1/realtime?model=${encodeURIComponent(config.OPENAI_REALTIME_MODEL)}`;
+    this.ws = new WebSocket(url, {
+      headers: {
+        Authorization: `Bearer ${config.OPENAI_API_KEY}`,
+        'OpenAI-Beta': 'realtime=v1',
+      },
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      const w = this.ws!;
+      w.once('open', () => resolve());
+      w.once('error', (err) => reject(err));
+    });
+
+    // Send initial session.update
+    const tools = getToolsByName(this.opts.agent.tools).map((t) => ({
+      type: 'function' as const,
+      name: t.name,
+      description: t.description,
+      // In production, derive a JSON schema from t.schema (zod-to-json-schema)
+      parameters: { type: 'object', additionalProperties: true },
+    }));
+
+    this.send({
+      type: 'session.update',
+      session: {
+        modalities: ['text', 'audio'],
+        instructions: this.opts.agent.buildSystemPrompt(),
+        voice: this.opts.agent.voice,
+        input_audio_format: 'pcm16',
+        output_audio_format: 'pcm16',
+        turn_detection: { type: 'server_vad' },
+        tools,
+      },
+    });
+
+    this.ws.on('message', (raw) => this.handleMessage(raw.toString()));
+    this.ws.on('close', () => this.opts.onEnded?.());
+  }
+
+  /** Push input audio (PCM16 mono 24kHz) to OpenAI. */
+  pushAudio(pcm16: Buffer): void {
+    this.send({
+      type: 'input_audio_buffer.append',
+      audio: pcm16.toString('base64'),
+    });
+  }
+
+  /** Tell OpenAI we've finished sending audio for this turn. */
+  commitAudio(): void {
+    this.send({ type: 'input_audio_buffer.commit' });
+  }
+
+  close(): void {
+    this.ws?.close();
+    this.ws = null;
+  }
+
+  private send(payload: object): void {
+    this.ws?.send(JSON.stringify(payload));
+  }
+
+  private async handleMessage(raw: string): Promise<void> {
+    let msg: { type: string; [k: string]: unknown };
+    try {
+      msg = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    switch (msg.type) {
+      case 'response.audio.delta': {
+        const audio = Buffer.from((msg.delta as string) ?? '', 'base64');
+        if (audio.length) this.opts.onAudioOut(audio);
+        break;
+      }
+      case 'response.audio_transcript.delta':
+        this.opts.onTranscriptDelta?.('agent', (msg.delta as string) ?? '');
+        break;
+      case 'conversation.item.input_audio_transcription.completed':
+        this.opts.onTranscriptDelta?.('user', (msg.transcript as string) ?? '');
+        break;
+      case 'response.function_call_arguments.done':
+        await this.runToolCall(msg);
+        break;
+      case 'error':
+        console.error('[RealtimeSession] OpenAI error:', msg);
+        break;
+    }
+  }
+
+  private async runToolCall(msg: { [k: string]: unknown }): Promise<void> {
+    const name = msg.name as string;
+    const callId = msg.call_id as string;
+    const args = JSON.parse((msg.arguments as string) ?? '{}');
+    this.opts.onToolCalled?.(name, args);
+
+    let result: unknown;
+    try {
+      const { getTool } = await import('../tools/index.js');
+      const tool = getTool(name);
+      const parsed = tool.schema.parse(args);
+      result = await tool.execute(parsed, this.opts.toolContext);
+    } catch (err) {
+      result = { error: String(err) };
+    }
+
+    this.send({
+      type: 'conversation.item.create',
+      item: {
+        type: 'function_call_output',
+        call_id: callId,
+        output: JSON.stringify(result),
+      },
+    });
+    this.send({ type: 'response.create' });
+  }
+}
