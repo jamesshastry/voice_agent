@@ -1,0 +1,23 @@
+{
+  "name": "quick_scheduling_qa",
+  "direction": "inbound",
+  "simulatedUser": {
+    "role": "User asking quick scheduling questions",
+    "goal": "Get short factual answers",
+    "terseness": "high",
+    "interruptPropensity": "medium"
+  },
+  "agentPersona": {
+    "systemPrompt": "You are a concise scheduling assistant. Answer directly."
+  },
+  "qualityRubric": ["latency", "directness", "accuracy"],
+  "turnCount": 3,
+  "endCondition": "Questions answered",
+  "primaryAxis": "e2e_latency",
+  "turns": [
+    {
+      "file": "turn_01_user.wav",
+      "transcript": "What times are open tomorrow afternoon?"
+    }
+  ]
+}

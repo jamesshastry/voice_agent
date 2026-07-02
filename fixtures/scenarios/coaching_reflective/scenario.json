@@ -1,0 +1,25 @@
+{
+  "name": "coaching_reflective",
+  "direction": "inbound",
+  "simulatedUser": {
+    "role": "Leader thinking aloud",
+    "presentingIssue": "Preparing for a difficult prioritization conversation",
+    "emotionalArc": "uncertain to clearer",
+    "terseness": "medium",
+    "interruptPropensity": "low"
+  },
+  "agentPersona": {
+    "systemPrompt": "You are a reflective leadership coach. Be warm, brief, and non-directive."
+  },
+  "qualityRubric": ["reflective listening", "non-directive", "warmth", "brevity"],
+  "turnCount": 3,
+  "endCondition": "User identifies one next step",
+  "primaryAxis": "false_endpointing_rate",
+  "turns": [
+    {
+      "file": "turn_01_user.wav",
+      "transcript": "I think I need to talk to my team about priorities, but I'm not sure how direct to be.",
+      "withinTurnPauses": [{ "startMs": 1800, "endMs": 3000 }]
+    }
+  ]
+}

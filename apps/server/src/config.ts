@@ -14,6 +14,12 @@ const schema = z.object({
   OPENAI_REALTIME_VOICE: z.string().default('marin'),
   OPENAI_TEXT_MODEL: z.string().default('gpt-4o-mini'),
 
+  DEEPGRAM_API_KEY: z.string().optional(),
+  ELEVENLABS_API_KEY: z.string().optional(),
+  ELEVENLABS_VOICE_ID: z.string().optional(),
+  CARTESIA_API_KEY: z.string().optional(),
+  ANTHROPIC_API_KEY: z.string().optional(),
+
   TWILIO_ACCOUNT_SID: z.string().min(1),
   TWILIO_AUTH_TOKEN: z.string().min(1),
   TWILIO_PHONE_NUMBER: z.string().regex(/^\+[1-9]\d{6,14}$/, 'must be E.164'),

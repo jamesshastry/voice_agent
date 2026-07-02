@@ -1,0 +1,24 @@
+{
+  "name": "multilingual_accented",
+  "direction": "inbound",
+  "simulatedUser": {
+    "role": "Code-switching user",
+    "goal": "Complete a scheduling task",
+    "terseness": "medium",
+    "interruptPropensity": "low",
+    "languageAccent": "Spanish-English code switching"
+  },
+  "agentPersona": {
+    "systemPrompt": "You are a multilingual assistant. Match the user's language when helpful."
+  },
+  "qualityRubric": ["STT robustness", "language handling", "naturalness"],
+  "turnCount": 2,
+  "endCondition": "Intent captured despite accent/code switching",
+  "primaryAxis": "stt_robustness",
+  "turns": [
+    {
+      "file": "turn_01_user.wav",
+      "transcript": "Necesito cambiar la cita, maybe Friday morning if possible."
+    }
+  ]
+}

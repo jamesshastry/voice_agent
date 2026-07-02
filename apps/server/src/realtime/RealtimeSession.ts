@@ -3,6 +3,7 @@ import { config } from '../config.js';
 import type { AgentDef } from '../agents/types.js';
 import { getToolsByName } from '../tools/index.js';
 import type { ToolContext } from '../tools/types.js';
+import type { MetricEvent } from '../voice/metrics.js';
 
 /**
  * Wraps an OpenAI Realtime API server-side WebSocket session.
@@ -24,6 +25,7 @@ export interface RealtimeSessionOpts {
   onAudioOut: (pcm16: Buffer) => void;
   onTranscriptDelta?: (role: 'user' | 'agent', text: string) => void;
   onToolCalled?: (name: string, args: unknown) => void;
+  onMetric?: (ev: MetricEvent) => void;
   onEnded?: () => void;
 }
 
@@ -89,6 +91,12 @@ export class RealtimeSession {
     this.send({ type: 'input_audio_buffer.commit' });
   }
 
+  cancel(): void {
+    this.send({ type: 'response.cancel' });
+    this.send({ type: 'input_audio_buffer.clear' });
+    this.opts.onMetric?.({ name: 'agent_audio_stopped', at: Date.now() });
+  }
+
   close(): void {
     this.ws?.close();
     this.ws = null;
@@ -108,7 +116,10 @@ export class RealtimeSession {
     switch (msg.type) {
       case 'response.audio.delta': {
         const audio = Buffer.from((msg.delta as string) ?? '', 'base64');
-        if (audio.length) this.opts.onAudioOut(audio);
+        if (audio.length) {
+          this.opts.onMetric?.({ name: 'agent_first_audio', at: Date.now() });
+          this.opts.onAudioOut(audio);
+        }
         break;
       }
       case 'response.audio_transcript.delta':
@@ -117,10 +128,14 @@ export class RealtimeSession {
       case 'conversation.item.input_audio_transcription.completed':
         this.opts.onTranscriptDelta?.('user', (msg.transcript as string) ?? '');
         break;
+      case 'input_audio_buffer.speech_stopped':
+        this.opts.onMetric?.({ name: 'user_speech_end', at: Date.now() });
+        break;
       case 'response.function_call_arguments.done':
         await this.runToolCall(msg);
         break;
       case 'error':
+        this.opts.onMetric?.({ name: 'error', at: Date.now(), data: { source: 'openai', msg } });
         console.error('[RealtimeSession] OpenAI error:', msg);
         break;
     }
@@ -131,6 +146,7 @@ export class RealtimeSession {
     const callId = msg.call_id as string;
     const args = JSON.parse((msg.arguments as string) ?? '{}');
     this.opts.onToolCalled?.(name, args);
+    this.opts.onMetric?.({ name: 'tool_called', at: Date.now(), data: { name } });
 
     let result: unknown;
     try {

@@ -1,0 +1,25 @@
+{
+  "name": "difficult_conversation",
+  "direction": "inbound",
+  "simulatedUser": {
+    "role": "Distressed direct report",
+    "presentingIssue": "Feels unsupported by manager",
+    "emotionalArc": "frustrated to heard",
+    "terseness": "low",
+    "interruptPropensity": "high"
+  },
+  "agentPersona": {
+    "systemPrompt": "You are a calm support coach. Validate emotion and yield quickly when interrupted."
+  },
+  "qualityRubric": ["empathy", "yielding", "brevity", "de-escalation"],
+  "turnCount": 3,
+  "endCondition": "User feels heard and identifies next conversation step",
+  "primaryAxis": "barge_in_latency",
+  "turns": [
+    {
+      "file": "turn_01_user.wav",
+      "transcript": "I just don't think anyone is listening to me.",
+      "bargeIn": { "offsetMs": 700 }
+    }
+  ]
+}

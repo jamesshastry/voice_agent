@@ -5,6 +5,7 @@ import { ProfilePage } from './pages/ProfilePage.js';
 import { NewTaskPage } from './pages/NewTaskPage.js';
 import { TasksPage } from './pages/TasksPage.js';
 import { TaskDetailPage } from './pages/TaskDetailPage.js';
+import { ExperimentsPage } from './pages/ExperimentsPage.js';
 
 export function App(): JSX.Element {
   return (
@@ -16,6 +17,7 @@ export function App(): JSX.Element {
           <NavLink to="/new">New task</NavLink>
           <NavLink to="/people">People</NavLink>
           <NavLink to="/businesses">Businesses</NavLink>
+          <NavLink to="/experiments">Experiments</NavLink>
           <NavLink to="/profile">My profile</NavLink>
         </nav>
       </aside>
@@ -26,6 +28,7 @@ export function App(): JSX.Element {
           <Route path="/tasks/:id" element={<TaskDetailPage />} />
           <Route path="/people" element={<PeoplePage />} />
           <Route path="/businesses" element={<BusinessesPage />} />
+          <Route path="/experiments" element={<ExperimentsPage />} />
           <Route path="/profile" element={<ProfilePage />} />
         </Routes>
       </main>

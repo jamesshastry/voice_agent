@@ -1,0 +1,23 @@
+{
+  "name": "team_coordination",
+  "direction": "outbound",
+  "simulatedUser": {
+    "role": "Busy colleague",
+    "goal": "Give availability quickly",
+    "terseness": "high",
+    "interruptPropensity": "medium"
+  },
+  "agentPersona": {
+    "playbook": "group_coordination"
+  },
+  "qualityRubric": ["brevity", "info capture", "few turns"],
+  "turnCount": 2,
+  "endCondition": "Availability captured",
+  "primaryAxis": "cost_per_minute",
+  "turns": [
+    {
+      "file": "turn_01_user.wav",
+      "transcript": "I can do June fourteenth or fifteenth, but not the last weekend."
+    }
+  ]
+}

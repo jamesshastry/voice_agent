@@ -181,3 +181,53 @@ model Turn {
 
   @@index([conversationId, at])
 }
+
+// =============================================================================
+// Experimentation framework
+// =============================================================================
+
+model ExperimentRun {
+  id          String    @id @default(cuid())
+  name        String
+  mode        String
+  manifest    String    // JSON string: arms, scenarios, sample size, provider config
+  createdAt   DateTime  @default(now())
+  completedAt DateTime?
+
+  turns ExperimentTurnMetric[]
+  votes ListeningVote[]
+}
+
+model ExperimentTurnMetric {
+  id          String   @id @default(cuid())
+  runId       String
+  scenario    String
+  arm         String
+  turnIndex   Int
+  sampleIndex Int
+  path        String
+  events      String   // JSON string: normalized MetricEvent[]
+  metrics     String   // JSON string: derived metric values
+  audioPath   String?
+  createdAt   DateTime @default(now())
+
+  run ExperimentRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId, scenario, arm])
+  @@index([scenario, arm])
+}
+
+model ListeningVote {
+  id        String   @id @default(cuid())
+  runId     String
+  scenario  String
+  turnIndex Int
+  armA      String
+  armB      String
+  winner    String
+  createdAt DateTime @default(now())
+
+  run ExperimentRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId, scenario])
+}

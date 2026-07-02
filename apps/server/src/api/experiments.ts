@@ -1,0 +1,69 @@
+import type { FastifyPluginAsync } from 'fastify';
+import { z } from 'zod';
+import { prisma } from '../db/client.js';
+import { createReplayExperiment, executeReplayExperiment } from '../voice/experimentService.js';
+
+const voteSchema = z.object({
+  scenario: z.string(),
+  turnIndex: z.number().int().nonnegative(),
+  armA: z.string(),
+  armB: z.string(),
+  winner: z.enum(['A', 'B', 'tie']),
+});
+
+const startRunSchema = z.object({
+  name: z.string().min(1).optional(),
+  sampleSize: z.number().int().min(1).max(50).default(8),
+  scenarios: z.array(z.string()).min(1).optional(),
+  arms: z.array(z.string()).min(1).optional(),
+});
+
+export const experimentRoutes: FastifyPluginAsync = async (app) => {
+  app.post('/api/experiments/runs', async (req, reply) => {
+    const body = startRunSchema.parse(req.body ?? {});
+    const started = await createReplayExperiment(body);
+
+    void executeReplayExperiment(started.runId, started.manifest).catch((err) => {
+      req.log.error({ err, runId: started.runId }, 'experiment replay failed');
+    });
+
+    const run = await prisma.experimentRun.findUniqueOrThrow({ where: { id: started.runId } });
+    return reply.status(202).send(run);
+  });
+
+  app.get('/api/experiments/runs', async () =>
+    prisma.experimentRun.findMany({
+      orderBy: { createdAt: 'desc' },
+      include: { _count: { select: { turns: true, votes: true } } },
+      take: 50,
+    }),
+  );
+
+  app.get('/api/experiments/runs/:id', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const run = await prisma.experimentRun.findUnique({
+      where: { id },
+      include: { turns: true, votes: true },
+    });
+    if (!run) return reply.status(404).send({ error: 'not_found' });
+    return run;
+  });
+
+  app.post('/api/experiments/runs/:id/votes', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = voteSchema.parse(req.body);
+    const run = await prisma.experimentRun.findUnique({ where: { id } });
+    if (!run) return reply.status(404).send({ error: 'not_found' });
+    const vote = await prisma.listeningVote.create({
+      data: {
+        runId: id,
+        scenario: body.scenario,
+        turnIndex: body.turnIndex,
+        armA: body.armA,
+        armB: body.armB,
+        winner: body.winner,
+      },
+    });
+    return reply.status(201).send(vote);
+  });
+};

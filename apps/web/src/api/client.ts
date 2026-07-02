@@ -88,6 +88,30 @@ export interface TaskTargetWithTarget {
   responses?: unknown[];
 }
 
+export interface ExperimentRun {
+  id: string;
+  name: string;
+  mode: string;
+  manifest: string;
+  createdAt: string;
+  completedAt: string | null;
+  _count?: { turns: number; votes: number };
+  turns?: ExperimentTurnMetric[];
+  votes?: unknown[];
+}
+
+export interface ExperimentTurnMetric {
+  id: string;
+  runId: string;
+  scenario: string;
+  arm: string;
+  turnIndex: number;
+  sampleIndex: number;
+  path: string;
+  metrics: string;
+  audioPath: string | null;
+}
+
 // ─── Endpoints ───────────────────────────────────────────────────────────────
 
 export const api = {
@@ -123,4 +147,25 @@ export const api = {
       '/api/sessions/orchestrator',
       { method: 'POST' },
     ),
+
+  listExperimentRuns: () => req<ExperimentRun[]>('/api/experiments/runs'),
+  startExperimentRun: (data: {
+    name?: string;
+    sampleSize: number;
+    scenarios?: string[];
+    arms?: string[];
+  }) =>
+    req<ExperimentRun>('/api/experiments/runs', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  getExperimentRun: (id: string) => req<ExperimentRun>(`/api/experiments/runs/${id}`),
+  voteOnExperimentClip: (
+    id: string,
+    data: { scenario: string; turnIndex: number; armA: string; armB: string; winner: 'A' | 'B' | 'tie' },
+  ) =>
+    req<{ id: string }>(`/api/experiments/runs/${id}/votes`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
 };

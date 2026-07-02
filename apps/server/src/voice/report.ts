@@ -1,0 +1,98 @@
+import { readFile, writeFile } from 'node:fs/promises';
+import { prisma } from '../db/client.js';
+import { pairwiseMedianDifference, summarizeDistribution } from './stats.js';
+import type { DerivedTurnMetrics } from './metrics.js';
+
+interface Row {
+  scenario: string;
+  arm: string;
+  path: string;
+  metrics: DerivedTurnMetrics;
+  audioPath: string | null;
+}
+
+export async function generateReports(runId: string, output: { markdownPath: string; htmlPath: string }): Promise<void> {
+  const run = await prisma.experimentRun.findUnique({
+    where: { id: runId },
+    include: { turns: true },
+  });
+  if (!run) throw new Error(`Experiment run not found: ${runId}`);
+
+  const rows: Row[] = run.turns.map((turn) => ({
+    scenario: turn.scenario,
+    arm: turn.arm,
+    path: turn.path,
+    metrics: JSON.parse(turn.metrics) as DerivedTurnMetrics,
+    audioPath: turn.audioPath,
+  }));
+
+  await writeFile(output.markdownPath, markdownReport(run.name, rows));
+  await writeFile(output.htmlPath, htmlDashboard(run.name, rows));
+}
+
+function markdownReport(name: string, rows: readonly Row[]): string {
+  const groups = groupRows(rows);
+  const lines = [`# ${name}`, '', '| Scenario | Arm | Path | N | p50 E2E | p95 E2E | 95% CI median |', '|---|---|---:|---:|---:|---:|---|'];
+  for (const [key, group] of groups) {
+    const [scenario, arm, path] = key.split('|');
+    const summary = summarizeDistribution(group.map((row) => row.metrics.e2eLatencyMs).filter(isNumber));
+    lines.push(
+      `| ${scenario} | ${arm} | ${path} | ${summary.count} | ${format(summary.p50)} | ${format(summary.p95)} | ${summary.medianCi95 ? `${format(summary.medianCi95[0])} to ${format(summary.medianCi95[1])}` : 'n/a'} |`,
+    );
+  }
+
+  const arms = [...new Set(rows.map((row) => row.arm))];
+  if (arms.length >= 2) {
+    lines.push('', '## Pairwise E2E Median Differences', '');
+    for (let i = 0; i < arms.length; i += 1) {
+      for (let j = i + 1; j < arms.length; j += 1) {
+        const a = arms[i]!;
+        const b = arms[j]!;
+        const cmp = pairwiseMedianDifference(
+          rows.filter((row) => row.arm === a).map((row) => row.metrics.e2eLatencyMs).filter(isNumber),
+          rows.filter((row) => row.arm === b).map((row) => row.metrics.e2eLatencyMs).filter(isNumber),
+        );
+        lines.push(`- ${b} - ${a}: ${format(cmp.medianDiff)} ms, CI ${cmp.ci95 ? `${format(cmp.ci95[0])} to ${format(cmp.ci95[1])}` : 'n/a'}, significant=${cmp.significant}`);
+      }
+    }
+  }
+
+  return `${lines.join('\n')}\n`;
+}
+
+function htmlDashboard(name: string, rows: readonly Row[]): string {
+  const bodyRows = [...groupRows(rows)].map(([key, group]) => {
+    const [scenario, arm, path] = key.split('|');
+    const summary = summarizeDistribution(group.map((row) => row.metrics.e2eLatencyMs).filter(isNumber));
+    return `<tr><td>${escapeHtml(scenario ?? '')}</td><td>${escapeHtml(arm ?? '')}</td><td><span class="badge">${escapeHtml(path ?? '')}</span></td><td>${summary.count}</td><td>${format(summary.p50)}</td><td>${format(summary.p95)}</td></tr>`;
+  });
+  const audio = rows
+    .filter((row) => row.audioPath)
+    .slice(0, 50)
+    .map((row) => `<li>${escapeHtml(row.scenario)} / ${escapeHtml(row.arm)} <audio controls src="${escapeHtml(row.audioPath ?? '')}"></audio></li>`);
+  return `<!doctype html>
+<html><head><meta charset="utf-8"><title>${escapeHtml(name)}</title>
+<style>body{font-family:Inter,system-ui,sans-serif;margin:32px;color:#17202a}table{border-collapse:collapse;width:100%;margin-top:20px}td,th{border-bottom:1px solid #d9e2ec;padding:10px;text-align:left}.badge{background:#e8f1ff;border:1px solid #b6cef5;border-radius:999px;padding:2px 8px}audio{width:280px}</style>
+</head><body><h1>${escapeHtml(name)}</h1><table><thead><tr><th>Scenario</th><th>Arm</th><th>Path</th><th>N</th><th>p50 E2E</th><th>p95 E2E</th></tr></thead><tbody>${bodyRows.join('')}</tbody></table><h2>Listening Clips</h2><ul>${audio.join('')}</ul></body></html>`;
+}
+
+function groupRows(rows: readonly Row[]): Map<string, Row[]> {
+  const groups = new Map<string, Row[]>();
+  for (const row of rows) {
+    const key = `${row.scenario}|${row.arm}|${row.path}`;
+    groups.set(key, [...(groups.get(key) ?? []), row]);
+  }
+  return groups;
+}
+
+function isNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function format(value: number | null): string {
+  return value === null ? 'n/a' : value.toFixed(1);
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] ?? char);
+}

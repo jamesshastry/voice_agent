@@ -1,0 +1,96 @@
+import path from 'node:path';
+import { prisma } from '../db/client.js';
+import { config } from '../config.js';
+import { DEFAULT_ANCHOR_SCENARIOS, DEFAULT_ARMS, defaultMatrix } from './arms.js';
+import { runReplay } from './replay.js';
+import { generateReports } from './report.js';
+import type { ExperimentManifest } from './types.js';
+
+export interface StartReplayExperimentInput {
+  name?: string;
+  sampleSize?: number;
+  scenarios?: string[];
+  arms?: string[];
+}
+
+export interface StartedExperiment {
+  runId: string;
+  manifest: ExperimentManifest;
+}
+
+export function buildReplayManifest(input: StartReplayExperimentInput = {}): ExperimentManifest {
+  const selectedArms = DEFAULT_ARMS.filter((arm) => !input.arms || input.arms.includes(arm.id))
+    .filter(isArmConfigured);
+  const selectedScenarios = input.scenarios ?? [...DEFAULT_ANCHOR_SCENARIOS];
+
+  return {
+    name: input.name?.trim() || `voice-experiment-${new Date().toISOString()}`,
+    mode: 'replay',
+    sampleSize: input.sampleSize ?? 20,
+    arms: selectedArms,
+    scenarios: selectedScenarios,
+    matrix: defaultMatrix().filter(
+      (cell) =>
+        selectedArms.some((arm) => arm.id === cell.arm) &&
+        selectedScenarios.includes(cell.scenario),
+    ),
+  };
+}
+
+export async function createReplayExperiment(
+  input: StartReplayExperimentInput = {},
+): Promise<StartedExperiment> {
+  const manifest = buildReplayManifest(input);
+  const run = await prisma.experimentRun.create({
+    data: {
+      name: manifest.name,
+      mode: manifest.mode,
+      manifest: JSON.stringify(manifest, null, 2),
+    },
+  });
+  return { runId: run.id, manifest };
+}
+
+export async function executeReplayExperiment(
+  runId: string,
+  manifest: ExperimentManifest,
+): Promise<{ runId: string; rootDir: string; reportMarkdownPath: string; dashboardHtmlPath: string }> {
+  const projectRoot = getProjectRoot();
+  const result = await runReplay({
+    runId,
+    fixturesRoot: path.join(projectRoot, 'fixtures'),
+    runsRoot: path.join(projectRoot, 'runs'),
+    manifest,
+  });
+  await generateReports(result.runId, {
+    markdownPath: result.paths.reportMarkdownPath,
+    htmlPath: result.paths.dashboardHtmlPath,
+  });
+  return {
+    runId: result.runId,
+    rootDir: result.paths.rootDir,
+    reportMarkdownPath: result.paths.reportMarkdownPath,
+    dashboardHtmlPath: result.paths.dashboardHtmlPath,
+  };
+}
+
+export async function runReplayExperiment(
+  input: StartReplayExperimentInput = {},
+): Promise<{ runId: string; rootDir: string; reportMarkdownPath: string; dashboardHtmlPath: string }> {
+  const started = await createReplayExperiment(input);
+  return executeReplayExperiment(started.runId, started.manifest);
+}
+
+function isArmConfigured(arm: { stt?: string; tts?: string }): boolean {
+  if (arm.stt?.startsWith('deepgram') && !config.DEEPGRAM_API_KEY) return false;
+  if (arm.tts?.startsWith('elevenlabs') && (!config.ELEVENLABS_API_KEY || !config.ELEVENLABS_VOICE_ID)) {
+    return false;
+  }
+  return true;
+}
+
+function getProjectRoot(): string {
+  return process.cwd().endsWith('/apps/server')
+    ? path.resolve(process.cwd(), '../..')
+    : process.cwd();
+}
