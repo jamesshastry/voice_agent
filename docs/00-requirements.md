@@ -99,7 +99,7 @@ playbook file each.
 | Voice model | OpenAI `gpt-realtime` (speech-to-speech) |
 | Backend | Node.js + TypeScript, Fastify |
 | Frontend | Vite + React + TypeScript |
-| Database | SQLite (dev) via Prisma; Postgres-ready |
+| Database | Neon Postgres via Prisma; local Postgres for offline dev |
 | Telephony | Twilio (Voice + Media Streams + SMS) |
 | Hosting (v1) | Localhost + ngrok for Twilio webhooks |
 | Job queue (v1) | In-process scheduler; v2 → BullMQ + Redis |

@@ -19,7 +19,7 @@
    `ScheduleQueue` interface is in-memory now, BullMQ later. Same for
    notification transport, voicemail TTS, etc.
 
-5. **Persistence-first.** Every meaningful event writes to SQLite before
+5. **Persistence-first.** Every meaningful event writes to Postgres before
    side effects fan out. If the server crashes mid-task, restart picks up
    from DB state (minus the in-memory queue).
 
@@ -57,7 +57,7 @@
 │   │   │  (talks to user)  │    │  (talks to       │                   │    │
 │   │   │                   │    │   group member)  │                   │    │
 │   │   │  Tools:           │    │  Tools:          │                   │    │
-│   │   │   create_task     │    │   record_response│                   │    │
+│   │   │   propose_task    │    │   record_response│                   │    │
 │   │   │   list_contacts   │    │   mark_unavail   │                   │    │
 │   │   │   get_task_status │    │   confirm_cb     │                   │    │
 │   │   │   cancel_task     │    │   end_call       │                   │    │
@@ -86,7 +86,7 @@
 │                                                     │                       │
 │   ┌─────────────────────────────────────────────────┼─────────────────┐    │
 │   │  PERSISTENCE                                    │                  │    │
-│   │   Prisma + SQLite                               │                  │    │
+│   │   Prisma + Postgres                             │                  │    │
 │   │   contacts, tasks, participants, attempts,      │                  │    │
 │   │   messages, responses                           │                  │    │
 │   └─────────────────────────────────────────────────┼─────────────────┘    │
@@ -225,7 +225,7 @@ sealed boxes per field). The `repo.ts` interface stays the same.
 
 - `index.ts` — `getRelevantContext(user, situation): Promise<MemoryItem[]>`
 - v1 implementation returns `[]`
-- v2: SQLite + sentence-transformers; embeddings of `Turn.text` keyed
+- v2: Postgres + pgvector or a dedicated vector store; embeddings of `Turn.text` keyed
   by user, retrieved by similarity to the current situation
 
 ### `server/realtime/` — OpenAI Realtime integration
@@ -325,7 +325,7 @@ voice_agent/
 |---|---|---|
 | Frontend (`apps/web`) | `vite dev` on `:5173` | Netlify (static SPA) |
 | Backend (`apps/server`) | `tsx watch` on `:3000` + ngrok | Fly.io / Railway / Render (always-on Node container) |
-| Database | SQLite file in repo dir | Postgres (Fly Postgres / Neon / Supabase) |
+| Database | Neon Postgres dev branch or local Postgres | Neon Postgres |
 | Secrets | `.env` (gitignored) | Hosting platform secrets |
 | Twilio webhooks | ngrok URL → `:3000` | Backend hostname |
 
@@ -353,14 +353,14 @@ pointing at the backend host.
    │  localhost:3000 │  (via ngrok tunnel)
    │                 │
    │  Fastify        │  ──────────────────────▶ ┌────────────────┐
-   │  Prisma + SQLite│                          │ OpenAI API     │
+   │  Prisma + PG    │                          │ OpenAI API     │
    │  TaskWorker     │  ──────────────────────▶ │ (Realtime WS + │
    │  Dispatcher     │                          │  REST)         │
    │  CallbackRouter │                          └────────────────┘
    └────┬────────────┘
         │
         ▼
-   ./voice_agent.db   (SQLite file in repo, gitignored)
+   Neon Postgres dev branch or local Postgres
 ```
 
 ## Why this shape

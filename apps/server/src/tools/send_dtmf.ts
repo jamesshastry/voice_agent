@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import type { ToolDef } from './types.js';
+import { prisma } from '../db/client.js';
+import { sendDtmfDigits } from '../integrations/twilio.js';
 
 const schema = z.object({
   digits: z
@@ -8,15 +10,30 @@ const schema = z.object({
     .describe('DTMF digits to press, e.g. "2" or "1234"'),
 });
 
-export const sendDtmf: ToolDef<typeof schema, { acknowledged: true }> = {
+export const sendDtmf: ToolDef<typeof schema, { acknowledged: true; sent: boolean }> = {
   name: 'send_dtmf',
   description:
     'Press keypad digits during a phone call (for IVR navigation). Use when the IVR says "press N for X".',
   schema,
-  async execute() {
-    // The MediaBridge listens for this tool call, synthesizes the DTMF tones
-    // (or uses Twilio call update API), and injects them into the audio stream.
-    // v1 stub: implementation deferred to MediaBridge integration step.
-    return { acknowledged: true };
+  async execute({ digits }, ctx) {
+    const attempt = await prisma.callAttempt.findFirst({
+      where: {
+        outcome: 'IN_PROGRESS',
+        twilioCallSid: { not: null },
+        ...(ctx.conversationId
+          ? { conversationId: ctx.conversationId }
+          : ctx.taskTargetId
+            ? { taskTargetId: ctx.taskTargetId }
+            : {}),
+      },
+      orderBy: { startedAt: 'desc' },
+    });
+
+    if (!attempt?.twilioCallSid) {
+      return { acknowledged: true, sent: false };
+    }
+
+    await sendDtmfDigits(attempt.twilioCallSid, digits);
+    return { acknowledged: true, sent: true };
   },
 };

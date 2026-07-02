@@ -3,7 +3,7 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 
@@ -30,7 +30,7 @@ model UserCredentials {
   insuranceProvider     String?
   insuranceMemberId     String?
   defaultReasonForVisit String?
-  extra                 String?  // JSON; SQLite has no native Json
+  extra                 String?  // JSON string; keep app serialization stable across DB providers
   updatedAt             DateTime @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -69,10 +69,10 @@ model Task {
   kind             String    // "group_coordination" | "doctor_appointment"
   title            String
   context          String
-  params           String    // JSON; per-kind shape
+  params           String    // JSON string; per-kind shape
   status           String    @default("PENDING")
   resultSummary    String?
-  resultStructured String?   // JSON
+  resultStructured String?   // JSON string
   createdAt        DateTime  @default(now())
   startedAt        DateTime?
   completedAt      DateTime?
@@ -89,7 +89,7 @@ model TaskTarget {
   id             String    @id @default(cuid())
   taskId         String
   targetId       String
-  playbookParams String    // JSON; per-kind shape (e.g. { ask: "..." })
+  playbookParams String    // JSON string; per-kind shape (e.g. { ask: "..." })
   status         String    @default("PENDING") // PENDING|CONTACTING|RESPONDED|UNREACHABLE|OPTED_OUT
   attemptCount   Int       @default(0)
   lastActionAt   DateTime?

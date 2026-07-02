@@ -80,11 +80,11 @@ doesn't have an abstraction supporting it, that's a v1 gap to address now.
 
 ### v2 (production-ready foundations)
 - BullMQ + Redis for the schedule queue (restart-safe)
-- Postgres instead of SQLite
+- Move Neon Postgres to a paid tier / production branch strategy as needed
 - Field-level encryption on `UserCredentials`
 - Multi-user with auth (NextAuth or similar)
 - Real hosting (Fly.io / Railway)
-- Memory v1: SQLite + sentence-transformers embeddings for episodic
+- Memory v1: Postgres + pgvector or a dedicated vector store for episodic
   memory ("what did we discuss last time")
 
 ### v3 (scale capabilities)

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { ToolDef } from './types.js';
 import { prisma } from '../db/client.js';
+import { emit } from '../orchestration/EventBus.js';
 
 const schema = z.object({
   payload: z
@@ -23,6 +24,18 @@ export const recordResponse: ToolDef<typeof schema, { responseId: string }> = {
         source,
       },
     });
+    await prisma.taskTarget.updateMany({
+      where: {
+        id: ctx.taskTargetId,
+        status: { notIn: ['RESPONDED', 'UNREACHABLE', 'OPTED_OUT'] },
+      },
+      data: { status: 'RESPONDED', lastActionAt: new Date() },
+    });
+    await prisma.callAttempt.updateMany({
+      where: { taskTargetId: ctx.taskTargetId, outcome: 'IN_PROGRESS' },
+      data: { outcome: 'COMPLETED', endedAt: new Date() },
+    });
+    emit({ type: 'taskTarget.responded', taskTargetId: ctx.taskTargetId });
     return { responseId: created.id };
   },
 };

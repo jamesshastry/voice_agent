@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, type Target } from '../api/client.js';
 
@@ -16,6 +16,12 @@ export function NewTaskPage(): JSX.Element {
   const [businesses, setBusinesses] = useState<Target[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [voiceStatus, setVoiceStatus] = useState<'idle' | 'connecting' | 'live'>('idle');
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const pcRef = useRef<RTCPeerConnection | null>(null);
+  const dcRef = useRef<RTCDataChannel | null>(null);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
 
   // Group-coordination state
   const [title, setTitle] = useState('');
@@ -35,6 +41,8 @@ export function NewTaskPage(): JSX.Element {
     void api.listTargets('person').then(setPeople);
     void api.listTargets('business').then(setBusinesses);
   }, []);
+
+  useEffect(() => () => stopVoicePrefill(), []);
 
   const submit = async (): Promise<void> => {
     setError(null);
@@ -79,6 +87,92 @@ export function NewTaskPage(): JSX.Element {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const applyDraft = (draft: ProposedTaskDraft): void => {
+    setKind(draft.kind);
+    setTitle(draft.title ?? '');
+    setContext(draft.context ?? '');
+    if (draft.kind === 'group_coordination') {
+      const rows = draft.targets
+        .filter((target) => target.targetKind === 'person')
+        .map((target) => ({
+          targetId: resolveTargetId(target, people),
+          ask: stringFromRecord(target.playbookParams, 'ask'),
+        }))
+        .filter((row) => row.targetId);
+      setParticipants(rows.length > 0 ? rows : participants);
+    } else {
+      const target = draft.targets.find((candidate) => candidate.targetKind === 'business');
+      if (target) setBusinessId(resolveTargetId(target, businesses));
+      setReason(stringFromRecord(draft.params, 'reasonForVisit') || draft.context || '');
+      const dateWindow = recordFromRecord(draft.params, 'dateWindow');
+      setWindowStart(stringFromRecord(dateWindow, 'start'));
+      setWindowEnd(stringFromRecord(dateWindow, 'end'));
+      const nextTimeOfDay = stringFromRecord(draft.params, 'timeOfDay');
+      if (nextTimeOfDay === 'morning' || nextTimeOfDay === 'afternoon' || nextTimeOfDay === 'either') {
+        setTimeOfDay(nextTimeOfDay);
+      }
+      const nextUrgency = stringFromRecord(draft.params, 'urgency');
+      if (nextUrgency === 'routine' || nextUrgency === 'soon' || nextUrgency === 'urgent') {
+        setUrgency(nextUrgency);
+      }
+      setProviderPref(stringFromRecord(draft.params, 'providerPreference'));
+    }
+  };
+
+  const startVoicePrefill = async (): Promise<void> => {
+    setVoiceError(null);
+    setVoiceStatus('connecting');
+    try {
+      const { session } = await api.createOrchestratorSession();
+      const pc = new RTCPeerConnection();
+      const dc = pc.createDataChannel('oai-events');
+      const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      micStream.getTracks().forEach((track) => pc.addTrack(track, micStream));
+      pc.ontrack = (event) => {
+        if (remoteAudioRef.current) remoteAudioRef.current.srcObject = event.streams[0] ?? null;
+      };
+      dc.onopen = () => setVoiceStatus('live');
+      dc.onmessage = (event) => {
+        void handleRealtimeEvent(event.data, dc, applyDraft);
+      };
+
+      pcRef.current = pc;
+      dcRef.current = dc;
+      micStreamRef.current = micStream;
+
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      const response = await fetch(
+        `https://api.openai.com/v1/realtime?model=${encodeURIComponent(session.model)}`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${session.client_secret.value}`,
+            'Content-Type': 'application/sdp',
+            'OpenAI-Beta': 'realtime=v1',
+          },
+          body: offer.sdp,
+        },
+      );
+      if (!response.ok) throw new Error(`Realtime connect failed: ${response.status}`);
+      await pc.setRemoteDescription({ type: 'answer', sdp: await response.text() });
+    } catch (err) {
+      stopVoicePrefill();
+      setVoiceError(String(err));
+      setVoiceStatus('idle');
+    }
+  };
+
+  const stopVoicePrefill = (): void => {
+    dcRef.current?.close();
+    pcRef.current?.close();
+    micStreamRef.current?.getTracks().forEach((track) => track.stop());
+    dcRef.current = null;
+    pcRef.current = null;
+    micStreamRef.current = null;
+    setVoiceStatus('idle');
   };
 
   return (
@@ -136,15 +230,135 @@ export function NewTaskPage(): JSX.Element {
       </div>
 
       <div className="card" style={{ marginTop: '2rem' }}>
-        <h3>🎙️ Voice pre-fill (coming soon)</h3>
+        <h3>Voice pre-fill</h3>
         <div className="row-meta">
-          You'll be able to talk to the orchestrator agent and have this form
-          populated automatically. Stub for now — uses{' '}
-          <code>POST /api/sessions/orchestrator</code> + WebRTC to OpenAI.
+          Talk to the orchestrator agent. When it has enough information, it will fill this form for review.
         </div>
+        <div className="toolbar">
+          {voiceStatus === 'idle' ? (
+            <button className="secondary" onClick={() => void startVoicePrefill()}>
+              Start voice
+            </button>
+          ) : (
+            <button className="secondary" onClick={stopVoicePrefill}>
+              Stop voice
+            </button>
+          )}
+          <span className="row-meta">Status: {voiceStatus}</span>
+        </div>
+        {voiceError && <div className="row-meta" style={{ color: 'var(--error)' }}>{voiceError}</div>}
+        <audio ref={remoteAudioRef} autoPlay />
       </div>
     </div>
   );
+}
+
+interface ProposedTaskDraft {
+  kind: Kind;
+  title: string;
+  context: string;
+  params: Record<string, unknown>;
+  targets: Array<{
+    targetId?: string;
+    name: string;
+    phoneE164?: string;
+    targetKind: 'person' | 'business';
+    playbookParams: Record<string, unknown>;
+  }>;
+}
+
+interface RealtimeToolEvent {
+  type: string;
+  name?: string;
+  call_id?: string;
+  arguments?: string;
+}
+
+async function handleRealtimeEvent(
+  raw: string,
+  dc: RTCDataChannel,
+  applyDraft: (draft: ProposedTaskDraft) => void,
+): Promise<void> {
+  const event = JSON.parse(raw) as RealtimeToolEvent;
+  if (event.type !== 'response.function_call_arguments.done' || !event.name || !event.call_id) return;
+
+  const args = JSON.parse(event.arguments || '{}') as Record<string, unknown>;
+  let output: unknown;
+  try {
+    switch (event.name) {
+      case 'propose_task':
+        applyDraft(args as unknown as ProposedTaskDraft);
+        output = { acknowledged: true };
+        break;
+      case 'list_targets':
+        output = await api.listTargets(
+          args.kind === 'person' || args.kind === 'business' ? args.kind : undefined,
+        );
+        if (typeof args.query === 'string' && args.query.trim()) {
+          const q = args.query.toLowerCase();
+          output = (output as Target[]).filter((target) => target.name.toLowerCase().includes(q));
+        }
+        break;
+      case 'get_task_status':
+        output = typeof args.taskId === 'string'
+          ? await api.getTask(args.taskId)
+          : { error: 'taskId is required' };
+        break;
+      case 'cancel_task':
+        if (typeof args.taskId === 'string') {
+          await api.cancelTask(args.taskId);
+          output = { cancelled: true };
+        } else {
+          output = { error: 'taskId is required' };
+        }
+        break;
+      default:
+        output = { error: `Unsupported browser tool: ${event.name}` };
+    }
+  } catch (err) {
+    output = { error: String(err) };
+  }
+
+  dc.send(
+    JSON.stringify({
+      type: 'conversation.item.create',
+      item: {
+        type: 'function_call_output',
+        call_id: event.call_id,
+        output: JSON.stringify(output),
+      },
+    }),
+  );
+  dc.send(JSON.stringify({ type: 'response.create' }));
+}
+
+function resolveTargetId(
+  draftTarget: { targetId?: string; name: string; phoneE164?: string },
+  candidates: Target[],
+): string {
+  if (draftTarget.targetId && candidates.some((candidate) => candidate.id === draftTarget.targetId)) {
+    return draftTarget.targetId;
+  }
+  const byPhone = draftTarget.phoneE164
+    ? candidates.find((candidate) => candidate.phoneE164 === draftTarget.phoneE164)
+    : undefined;
+  if (byPhone) return byPhone.id;
+  const byName = candidates.find(
+    (candidate) => candidate.name.toLowerCase() === draftTarget.name.toLowerCase(),
+  );
+  return byName?.id ?? '';
+}
+
+function stringFromRecord(record: Record<string, unknown>, key: string): string {
+  const value = record[key];
+  return typeof value === 'string' ? value : '';
+}
+
+function recordFromRecord(record: Record<string, unknown>, key: string): Record<string, unknown> {
+  const value = record[key];
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
 }
 
 interface GroupProps {

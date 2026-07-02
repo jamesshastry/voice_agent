@@ -32,6 +32,10 @@ export function startTaskWorker(): void {
     const tt = await prisma.taskTarget.findUnique({ where: { id: taskTargetId } });
     if (tt) await reevaluateTask(tt.taskId);
   });
+  subscribe('taskTarget.optedOut', async ({ taskTargetId }) => {
+    const tt = await prisma.taskTarget.findUnique({ where: { id: taskTargetId } });
+    if (tt) await reevaluateTask(tt.taskId);
+  });
 
   // Sweep: catch any tasks that need attention but haven't gotten an event recently.
   sweepHandle = setInterval(() => {

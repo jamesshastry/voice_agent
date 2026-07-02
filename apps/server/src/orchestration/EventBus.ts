@@ -13,6 +13,7 @@ export type AppEvent =
   | { type: 'taskTarget.dispatched'; taskTargetId: string }
   | { type: 'taskTarget.responded'; taskTargetId: string }
   | { type: 'taskTarget.unreachable'; taskTargetId: string }
+  | { type: 'taskTarget.optedOut'; taskTargetId: string }
   | { type: 'callAttempt.started'; callAttemptId: string; taskTargetId: string }
   | { type: 'callAttempt.ended'; callAttemptId: string; outcome: string }
   | { type: 'message.sent'; messageId: string }

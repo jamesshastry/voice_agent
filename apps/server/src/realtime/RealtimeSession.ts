@@ -151,5 +151,8 @@ export class RealtimeSession {
       },
     });
     this.send({ type: 'response.create' });
+    if (name === 'end_call') {
+      this.close();
+    }
   }
 }

@@ -26,24 +26,28 @@ You          Browser     Server      Orchestrator    DB        TaskWorker
  │             │                         │  [Sarah, Mike, Alex]   │
  │             │                         │            │           │
  │             │  "Got it — Tahoe trip with 3 people, sometime    │
- │             │   in June. Booking now."             │           │
+ │             │   in June. I'll fill that in."        │           │
  │◀────────audio stream──────────────────┤            │           │
  │             │                         │            │           │
- │             │                         │ tool: create_task(...) │
+ │             │                         │ tool: propose_task(...)│
  │             │                         ├───────────▶│           │
- │             │                         │            │ INSERT    │
+ │             │                         │            │ validate  │
  │             │                         │◀───────────┤           │
- │             │                         │  {taskId}  │           │
+ │             │                         │  form data │           │
  │             │                         │            │           │
- │             │  end session            │            │           │
+ │             │  form prefilled         │            │           │
  │             │◀────────────────────────┤            │           │
- │             │                         │            │           │
- │             │  SSE: task created      │            │           │
- │             │◀────────────────────────────────────────────┐    │
- │             │                                             │    │
+ │ review/edit  │                         │            │           │
+ │ + submit form│                         │            │           │
+ ├────────────▶ │ POST /api/tasks          │            │           │
+ │             ├─────────────────────────▶│            │ INSERT    │
+ │             │◀─────────────────────────┤            │ {taskId}  │
+ │             │  SSE: task created       │            │           │
+ │             │◀────────────────────────────────────────────┐     │
+ │             │                                             │     │
  │             │                                       poll PENDING tasks
- │             │                                             ◀────┤
- │             │                                                  │
+ │             │                                             ◀─────┤
+ │             │                                                   │
  │             │                                            (continues in flow B)
 ```
 
@@ -51,9 +55,10 @@ Notes:
 - Browser uses OpenAI Realtime's **WebRTC** mode → direct browser-to-OpenAI
   audio, bypassing the MediaBridge entirely. Server only mints the token
   and provides tool definitions.
-- Tool calls (`list_contacts`, `create_task`) are routed through the server
+- Tool calls (`list_contacts`, `propose_task`) are routed through the server
   via the OpenAI tools spec — agent decides to call, OpenAI tells server,
-  server executes, returns result, agent continues.
+- server validates and returns proposed form data. The user still submits the
+  final task through the normal form/API path.
 
 ## B. Outbound call → response capture
 

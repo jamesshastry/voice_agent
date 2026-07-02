@@ -4,6 +4,7 @@ import { nextTaskTargetStatus } from '../state/taskTarget.js';
 import type { TaskTargetStatus } from '../state/taskTarget.js';
 import { PERSON_RETRY_POLICY } from '../targets/person.js';
 import { BUSINESS_RETRY_POLICY } from '../targets/business.js';
+import { sendSms } from '../integrations/twilio.js';
 import { emit } from './EventBus.js';
 import { scheduleQueue } from './ScheduleQueue.js';
 
@@ -19,7 +20,7 @@ class OutreachDispatcher {
   async dispatch(taskTargetId: string): Promise<void> {
     const tt = await prisma.taskTarget.findUnique({
       where: { id: taskTargetId },
-      include: { target: true },
+      include: { target: true, task: { include: { user: true } } },
     });
     if (!tt) throw new Error(`TaskTarget not found: ${taskTargetId}`);
     if (tt.status !== 'PENDING' && tt.status !== 'CONTACTING') return;
@@ -78,6 +79,9 @@ class OutreachDispatcher {
     if (outcome === 'COMPLETED') return; // success path handled elsewhere
 
     const policy = tt.target.kind === 'business' ? BUSINESS_RETRY_POLICY : PERSON_RETRY_POLICY;
+    if (tt.target.kind === 'person') {
+      await this.sendSmsFallbackOnce(tt.id);
+    }
 
     if (tt.attemptCount >= policy.maxAttempts) {
       await prisma.taskTarget.update({
@@ -101,6 +105,50 @@ class OutreachDispatcher {
     const runAt = new Date(Date.now() + policy.backoffMs);
     scheduleQueue.schedule(`retry:${taskTargetId}`, runAt, () => this.dispatch(taskTargetId));
   }
+
+  private async sendSmsFallbackOnce(taskTargetId: string): Promise<void> {
+    const tt = await prisma.taskTarget.findUnique({
+      where: { id: taskTargetId },
+      include: { target: true, task: { include: { user: true } } },
+    });
+    if (!tt || tt.target.kind !== 'person') return;
+
+    const alreadySent = await prisma.message.findFirst({
+      where: { taskTargetId, direction: 'outbound' },
+    });
+    if (alreadySent) return;
+
+    const ask = parseJsonObject(tt.playbookParams).ask;
+    const askText = typeof ask === 'string' && ask.trim() ? ` ${ask.trim()}` : '';
+    const body = `Hi ${tt.target.name}, this is ${tt.task.user.name}'s assistant about "${tt.task.title}".${askText} You can reply here by text.`;
+
+    try {
+      const { sid } = await sendSms({ to: tt.target.phoneE164, body });
+      const message = await prisma.message.create({
+        data: {
+          taskTargetId,
+          direction: 'outbound',
+          body,
+          twilioMsgSid: sid,
+          status: 'queued',
+        },
+      });
+      emit({ type: 'message.sent', messageId: message.id });
+    } catch (err) {
+      console.error(`[Dispatcher] SMS fallback failed for ${taskTargetId}:`, err);
+    }
+  }
 }
 
 export const dispatcher = new OutreachDispatcher();
+
+function parseJsonObject(value: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}

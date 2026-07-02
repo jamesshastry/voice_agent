@@ -6,7 +6,7 @@
 |---|---|---|
 | Frontend (`apps/web`) | **Netlify** (free tier) | Same |
 | Backend (`apps/server`) | **Fly.io** (free tier, ~3 small VMs) | Fly.io (paid, scale up) |
-| Database | **SQLite on Fly persistent volume** (free) | **Neon Postgres** (free tier → paid) |
+| Database | **Neon Postgres** (free tier) | Neon Postgres (paid tier when needed) |
 | Secrets | Netlify env vars + `flyctl secrets set` | Same |
 | CI/CD | GitHub → Netlify (auto on push) + GitHub Actions → `flyctl deploy` | Same |
 | Observability | Fly logs | + Sentry, Better Stack, structured logging |
@@ -39,8 +39,9 @@ mismatch.
 - **WebSockets work natively.** No special config; both `wss://` to
   the OpenAI Realtime API and `wss://` from Twilio Media Streams to
   our `/twilio/media-stream/:attemptId` route function as expected.
-- **Persistent volumes** mean SQLite "just works" — the file is on
-  disk and survives deploys. No need to provision Postgres for v1.
+- **No app-local database state** — Fly runs the long-lived Node process and
+  connects to Neon over `DATABASE_URL`, so deploys and restarts do not risk a
+  local SQLite file.
 - **Always-on** — Render's free tier sleeps after 15 min of inactivity,
   which kills the `TaskWorker` and breaks any Realtime session
   mid-call. Fly's free tier doesn't sleep.
@@ -62,18 +63,16 @@ removes one host. But:
 
 The split is worth the tiny overhead of CORS configuration.
 
-### Why SQLite on Fly volume → Neon later
+### Why Neon Postgres from the first deploy
 
-- v1 is single-user. SQLite handles 1 user's load forever.
-- Migrating Prisma from SQLite to Postgres is one-line schema change
-  (`provider = "postgresql"`) + one-line URL change. Migrations
-  re-run cleanly.
-- No reason to pay for managed Postgres or maintain a Postgres
-  container until multi-user is real.
-- When the time comes, **Neon** is recommended over Fly Postgres
-  because it's serverless (auto-scales to zero, free tier covers
-  small projects), branching for preview environments, and Prisma
-  has first-class support.
+- It avoids a future SQLite → Postgres migration and keeps development,
+  preview, and production on the same database engine.
+- Neon's free tier covers this project's v1 scale, while branching gives clean
+  preview/dev databases without running Postgres inside Fly.
+- Prisma has first-class Postgres support, and `prisma migrate deploy` maps
+  cleanly to the deployment path.
+- Fly can stay focused on the always-on backend process and WebSockets instead
+  of also owning durable database storage.
 
 ## Setup steps (when ready to deploy)
 
@@ -113,9 +112,8 @@ flyctl auth login
 cd apps/server
 flyctl launch                          # creates fly.toml
 # - Choose org, region (sjc / ord recommended for US Twilio latency)
-# - Decline Postgres prompt (we use SQLite on volume)
+# - Decline Fly Postgres prompt (we use Neon)
 # - Decline Redis prompt
-flyctl volumes create voice_agent_data --size 1 --region sjc
 flyctl secrets set \
   OPENAI_API_KEY=sk-... \
   OPENAI_REALTIME_MODEL=gpt-realtime \
@@ -128,12 +126,12 @@ flyctl secrets set \
   SEED_USER_PHONE_E164=+1... \
   SEED_USER_EMAIL=james@example.com \
   PUBLIC_BASE_URL=https://voice-agent.fly.dev \
-  DATABASE_URL=file:/data/voice_agent.db
+  DATABASE_URL=postgresql://USER:PASSWORD@HOST/DB?sslmode=require
 flyctl deploy
 ```
 
-`fly.toml` mounts the volume at `/data` so SQLite lives there and
-persists across deploys.
+Create the Neon project/database before setting `DATABASE_URL`. Run Prisma
+migrations against Neon with `prisma migrate deploy` during deploy/CI.
 
 ### 4. Twilio webhooks
 
@@ -201,13 +199,13 @@ When you outgrow free tier:
   `flyctl scale count 2` for redundancy. Note: scaling out backend to
   >1 instance breaks the in-process `EventBus` and `ScheduleQueue` —
   you'll need BullMQ + Redis (already planned for v2).
-- Database: migrate to Neon Postgres before scaling out.
+- Database: move Neon to a paid tier or tune connection pooling when usage
+  exceeds the free tier.
 
 ### Backups
 
-Fly volumes have nightly snapshots free. For SQLite specifically:
-add a cron task that copies the DB file to S3 / R2 daily for safety.
-v2 with Postgres uses Neon's PITR (point-in-time recovery).
+Use Neon's backup/restore and PITR options as the project moves beyond the
+free tier. For v1, periodically export logical backups before risky migrations.
 
 ### Cost ceilings to watch
 

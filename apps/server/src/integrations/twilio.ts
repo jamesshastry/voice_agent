@@ -24,6 +24,17 @@ export async function placeCall(opts: PlaceCallOpts): Promise<{ sid: string }> {
   return { sid: call.sid };
 }
 
+export async function placeNotificationCall(opts: { to: string; taskId: string }): Promise<{ sid: string }> {
+  const url = `${config.PUBLIC_BASE_URL}/twilio/voice/notify?taskId=${opts.taskId}`;
+  const call = await twilioClient.calls.create({
+    to: opts.to,
+    from: config.TWILIO_PHONE_NUMBER,
+    url,
+    method: 'POST',
+  });
+  return { sid: call.sid };
+}
+
 export interface SendSmsOpts {
   to: string; // E.164
   body: string;

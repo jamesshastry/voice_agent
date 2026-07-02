@@ -6,15 +6,12 @@ import { buildOutreach } from '../agents/outreach.js';
 import { getCredentials } from '../credentials/repo.js';
 import type { PlaybookContext } from '../playbooks/types.js';
 import { emit } from '../orchestration/EventBus.js';
+import { decodeMulawToPcm16, encodePcm16ToMulaw, resamplePcm16Mono } from './audio.js';
 
 /**
  * Bridges a Twilio Media Stream WebSocket to an OpenAI Realtime session.
  *
  * Twilio sends audio at g711_ulaw 8kHz; OpenAI Realtime expects pcm16 24kHz.
- * v1 stub does NOT yet do audio resampling/transcoding — this lands as the
- * bridge matures. The structure here is correct; the audio plumbing is the
- * remaining work.
- *
  * Lifecycle:
  *   1. Twilio opens the WebSocket on `/twilio/media-stream/:attemptId`
  *   2. Look up the CallAttempt → TaskTarget → Task → Playbook
@@ -69,6 +66,7 @@ export async function bridgeMediaStream(
   };
 
   const agent = buildOutreach(playbook, ctx);
+  let streamSid: string | null = null;
 
   const session = new RealtimeSession({
     agent,
@@ -79,8 +77,9 @@ export async function bridgeMediaStream(
       conversationId: conversation.id,
     },
     onAudioOut: (audio) => {
-      // TODO: convert pcm16 24kHz → g711_ulaw 8kHz, send to twilio media stream
-      sendMediaToTwilio(twilioWs, audio);
+      const pcm8 = resamplePcm16Mono(audio, 24_000, 8_000);
+      const mulaw = encodePcm16ToMulaw(pcm8);
+      sendMediaToTwilio(twilioWs, streamSid, mulaw);
     },
     onTranscriptDelta: (role, text) => {
       void prisma.turn.create({
@@ -104,16 +103,24 @@ export async function bridgeMediaStream(
   await session.connect();
 
   twilioWs.on('message', (raw) => {
-    let event: { event: string; media?: { payload: string }; [k: string]: unknown };
+    let event: {
+      event: string;
+      start?: { streamSid?: string };
+      media?: { payload: string };
+      [k: string]: unknown;
+    };
     try {
       event = JSON.parse(raw.toString());
     } catch {
       return;
     }
-    if (event.event === 'media' && event.media) {
-      // TODO: convert g711_ulaw 8kHz → pcm16 24kHz before pushing
-      const audio = Buffer.from(event.media.payload, 'base64');
-      session.pushAudio(audio);
+    if (event.event === 'start') {
+      streamSid = event.start?.streamSid ?? null;
+    } else if (event.event === 'media' && event.media) {
+      const mulaw = Buffer.from(event.media.payload, 'base64');
+      const pcm8 = decodeMulawToPcm16(mulaw);
+      const pcm24 = resamplePcm16Mono(pcm8, 8_000, 24_000);
+      session.pushAudio(pcm24);
     } else if (event.event === 'stop') {
       session.close();
     }
@@ -137,11 +144,13 @@ export async function bridgeMediaStream(
   });
 }
 
-function sendMediaToTwilio(ws: WebSocket, audioPayload: Buffer): void {
+function sendMediaToTwilio(ws: WebSocket, streamSid: string | null, mulawPayload: Buffer): void {
+  if (!streamSid) return;
   ws.send(
     JSON.stringify({
       event: 'media',
-      media: { payload: audioPayload.toString('base64') },
+      streamSid,
+      media: { payload: mulawPayload.toString('base64') },
     }),
   );
 }

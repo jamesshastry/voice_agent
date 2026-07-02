@@ -108,7 +108,7 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 
@@ -370,7 +370,7 @@ model Turn {
 
 - `prisma migrate dev` for schema changes during dev
 - Reset is fine in v1 — there's no production data
-- When v2 deploys, switch to `prisma migrate deploy` against Postgres
+- Use `prisma migrate deploy` against Neon in deploy/CI
 - `User` table is single-row in v1 (seeded at first boot from env vars).
   When v2 adds auth, no schema change needed — only the seed becomes a
   signup flow.

@@ -27,6 +27,7 @@ export async function createEphemeralRealtimeSession(opts: {
     headers: {
       Authorization: `Bearer ${config.OPENAI_API_KEY}`,
       'Content-Type': 'application/json',
+      'OpenAI-Beta': 'realtime=v1',
     },
     body: JSON.stringify({
       model: config.OPENAI_REALTIME_MODEL,
