@@ -112,6 +112,24 @@ export interface ExperimentRun {
   votes?: ExperimentVote[];
 }
 
+export interface DecisionTemplate {
+  id: string;
+  level: 'basic' | 'advanced';
+  status: 'executable' | 'planned';
+  title: string;
+  question: string;
+  description: string;
+  defaultArms: string[];
+  defaultScenarios: string[];
+  recommendedSampleSize: number;
+  trustedMetrics: string[];
+  ignoredMetrics: string[];
+  requiredCapabilities: string[];
+  tradeoffs: string[];
+  reportGuidance: string;
+  nextExperiment?: string;
+}
+
 export interface ExperimentTurnMetric {
   id: string;
   runId: string;
@@ -173,11 +191,13 @@ export const api = {
     ),
 
   listExperimentRuns: () => req<ExperimentRun[]>('/api/experiments/runs'),
+  listDecisionTemplates: () => req<DecisionTemplate[]>('/api/experiments/decisions'),
   startExperimentRun: (data: {
     name?: string;
     sampleSize: number;
     scenarios?: string[];
     arms?: string[];
+    decisionTemplateId?: string;
   }) =>
     req<ExperimentRun>('/api/experiments/runs', {
       method: 'POST',

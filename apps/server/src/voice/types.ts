@@ -67,9 +67,38 @@ export interface ExperimentManifest {
   mode: 'replay' | 'simulated-user' | 'live';
   sampleSize: number;
   statsSeed?: number;
+  decision?: {
+    templateId: string;
+    level: DecisionLevel;
+    question: string;
+    trustedMetrics: string[];
+    ignoredMetrics: string[];
+    reportGuidance: string;
+  };
   arms: ArmConfig[];
   scenarios: string[];
   matrix: Array<{ arm: string; scenario: string }>;
+}
+
+export type DecisionLevel = 'basic' | 'advanced';
+export type DecisionCapabilityStatus = 'executable' | 'planned';
+
+export interface DecisionTemplate {
+  id: string;
+  level: DecisionLevel;
+  status: DecisionCapabilityStatus;
+  title: string;
+  question: string;
+  description: string;
+  defaultArms: string[];
+  defaultScenarios: string[];
+  recommendedSampleSize: number;
+  trustedMetrics: string[];
+  ignoredMetrics: string[];
+  requiredCapabilities: string[];
+  tradeoffs: string[];
+  reportGuidance: string;
+  nextExperiment?: string;
 }
 
 export interface RunPaths {

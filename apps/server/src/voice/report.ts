@@ -28,13 +28,28 @@ export async function generateReports(runId: string, output: { markdownPath: str
   }));
 
   const manifest = safeParseManifest(run.manifest);
-  await writeFile(output.markdownPath, markdownReport(run.name, rows, manifest.statsSeed ?? 1));
+  await writeFile(output.markdownPath, markdownReport(run.name, rows, manifest, manifest.statsSeed ?? 1));
   await writeFile(output.htmlPath, htmlDashboard(run.name, rows, manifest.statsSeed ?? 1));
 }
 
-function markdownReport(name: string, rows: readonly Row[], seed: number): string {
+function markdownReport(name: string, rows: readonly Row[], manifest: Partial<ExperimentManifest>, seed: number): string {
   const groups = groupRows(rows);
-  const lines = [`# ${name}`, '', '| Scenario | Arm | Path | N | p50 E2E | p95 E2E | 95% CI median |', '|---|---|---:|---:|---:|---:|---|'];
+  const lines = [`# ${name}`];
+  if (manifest.decision) {
+    lines.push(
+      '',
+      '## Decision',
+      '',
+      `Question: ${manifest.decision.question}`,
+      '',
+      `Guidance: ${manifest.decision.reportGuidance}`,
+      '',
+      `Trusted metrics: ${manifest.decision.trustedMetrics.join(', ')}`,
+      '',
+      `Do not use this run for: ${manifest.decision.ignoredMetrics.join(', ')}`,
+    );
+  }
+  lines.push('', '## Scenario Metrics', '', '| Scenario | Arm | Path | N | p50 E2E | p95 E2E | 95% CI median |', '|---|---|---:|---:|---:|---:|---|');
   for (const [key, group] of groups) {
     const [scenario, arm, path] = key.split('|');
     const summary = summarizeDistribution(

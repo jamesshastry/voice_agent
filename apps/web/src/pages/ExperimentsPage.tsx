@@ -6,6 +6,7 @@ import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { MultiSelector } from '@astryxdesign/core/MultiSelector';
 import { NumberInput } from '@astryxdesign/core/NumberInput';
 import { Section } from '@astryxdesign/core/Section';
+import { Selector } from '@astryxdesign/core/Selector';
 import { HStack, StackItem, VStack } from '@astryxdesign/core/Stack';
 import { Table } from '@astryxdesign/core/Table';
 import { pixel, proportional, type TableColumn } from '@astryxdesign/core/Table/utils';
@@ -13,6 +14,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import {
   api,
+  type DecisionTemplate,
   type ExperimentRun,
   type ExperimentTurnMetric,
   type ExperimentVote,
@@ -68,6 +70,14 @@ interface RunRow extends Record<string, unknown> {
 
 interface Manifest {
   sampleSize?: number;
+  decision?: {
+    templateId: string;
+    level: 'basic' | 'advanced';
+    question: string;
+    trustedMetrics: string[];
+    ignoredMetrics: string[];
+    reportGuidance: string;
+  };
   arms?: Array<{ id: string; label?: string }>;
   scenarios?: string[];
   matrix?: Array<{ arm: string; scenario: string }>;
@@ -75,6 +85,7 @@ interface Manifest {
 
 export function ExperimentsPage(): JSX.Element {
   const [runs, setRuns] = useState<ExperimentRun[]>([]);
+  const [decisions, setDecisions] = useState<DecisionTemplate[]>([]);
   const [selected, setSelected] = useState<ExperimentRun | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -82,12 +93,22 @@ export function ExperimentsPage(): JSX.Element {
   const [loading, setLoading] = useState(true);
   const [name, setName] = useState('');
   const [sampleSize, setSampleSize] = useState(20);
+  const [decisionId, setDecisionId] = useState<string | null>(null);
   const [scenarios, setScenarios] = useState<string[]>(DEFAULT_SCENARIOS.map((scenario) => scenario.value));
   const [arms, setArms] = useState<string[]>(ALL_ARMS.map((arm) => arm.value));
 
   useEffect(() => {
     void refreshRuns();
+    void refreshDecisions();
   }, []);
+
+  const refreshDecisions = async (): Promise<void> => {
+    try {
+      setDecisions(await api.listDecisionTemplates());
+    } catch (err) {
+      setLoadError(String(err));
+    }
+  };
 
   const refreshRuns = async (): Promise<void> => {
     setLoadError(null);
@@ -113,6 +134,7 @@ export function ExperimentsPage(): JSX.Element {
         sampleSize,
         scenarios,
         arms,
+        decisionTemplateId: selectedDecision?.status === 'executable' ? selectedDecision.id : undefined,
       });
       const fullRun = await api.getExperimentRun(run.id);
       setSelected(fullRun);
@@ -123,6 +145,17 @@ export function ExperimentsPage(): JSX.Element {
     } finally {
       setStarting(false);
     }
+  };
+
+  const selectedDecision = decisions.find((decision) => decision.id === decisionId) ?? null;
+
+  const applyDecision = (nextId: string | null): void => {
+    setDecisionId(nextId);
+    const decision = decisions.find((candidate) => candidate.id === nextId);
+    if (!decision || decision.status !== 'executable') return;
+    setSampleSize(decision.recommendedSampleSize);
+    setScenarios(decision.defaultScenarios);
+    setArms(decision.defaultArms.filter((arm) => ALL_ARMS.some((candidate) => candidate.value === arm)));
   };
 
   const open = async (id: string): Promise<void> => {
@@ -188,6 +221,7 @@ export function ExperimentsPage(): JSX.Element {
 
       <StatGrid>
         <Stat label="Runs" value={runs.length} />
+        <Stat label="Decision templates" value={decisions.length} description="Basic and advanced" />
         <Stat label="Selected scenarios" value={scenarios.length} description="Anchor-first by default" />
         <Stat label="Selected arms" value={arms.length} description="Provider-gated arms may be skipped" />
       </StatGrid>
@@ -199,6 +233,49 @@ export function ExperimentsPage(): JSX.Element {
         <VStack gap={4}>
           <Text type="large">Start replay experiment</Text>
           <FormLayout>
+            <Selector
+              label="Decision"
+              description="Choose a decision template to pre-fill the experiment. Advanced planned templates are visible but not executable yet."
+              value={decisionId}
+              onChange={applyDecision}
+              hasClear
+              placeholder="Manual arm/scenario selection"
+              options={[
+                {
+                  type: 'section',
+                  title: 'Basic decisions',
+                  options: decisions
+                    .filter((decision) => decision.level === 'basic')
+                    .map((decision) => ({
+                      value: decision.id,
+                      label: `${decision.title}${decision.status === 'planned' ? ' (planned)' : ''}`,
+                    })),
+                },
+                {
+                  type: 'section',
+                  title: 'Advanced decisions',
+                  options: decisions
+                    .filter((decision) => decision.level === 'advanced')
+                    .map((decision) => ({
+                      value: decision.id,
+                      label: `${decision.title}${decision.status === 'planned' ? ' (planned)' : ''}`,
+                    })),
+                },
+              ]}
+            />
+            {selectedDecision && (
+              <Section variant="muted" padding={3}>
+                <VStack gap={2}>
+                  <HStack gap={2} wrap="wrap" align="center">
+                    <Badge variant={selectedDecision.level === 'basic' ? 'blue' : 'purple'} label={selectedDecision.level} />
+                    <Badge variant={selectedDecision.status === 'executable' ? 'success' : 'warning'} label={selectedDecision.status} />
+                  </HStack>
+                  <Text>{selectedDecision.question}</Text>
+                  <Text type="supporting">{selectedDecision.description}</Text>
+                  <Text type="supporting">Trusted metrics: {selectedDecision.trustedMetrics.join(', ')}</Text>
+                </VStack>
+              </Section>
+            )}
             <TextInput
               label="Run name"
               value={name}
@@ -241,7 +318,7 @@ export function ExperimentsPage(): JSX.Element {
               label="Start run"
               variant="primary"
               isLoading={starting}
-              isDisabled={scenarios.length === 0 || arms.length === 0}
+              isDisabled={scenarios.length === 0 || arms.length === 0 || selectedDecision?.status === 'planned'}
               clickAction={startRun}
             />
             <Text type="supporting">
@@ -342,6 +419,20 @@ function RunDetail({ run, onChanged }: { run: ExperimentRun; onChanged: () => Pr
           <Stat label="Votes" value={votes.length} />
           <Stat label="Avg latency" value={averageLatency === null ? 'n/a' : `${averageLatency.toFixed(1)} ms`} />
         </StatGrid>
+
+        {manifest.decision && (
+          <Section variant="muted" padding={3}>
+            <VStack gap={2}>
+              <HStack gap={2} wrap="wrap" align="center">
+                <Badge variant={manifest.decision.level === 'basic' ? 'blue' : 'purple'} label={manifest.decision.level} />
+                <Badge variant="info" label={manifest.decision.templateId} />
+              </HStack>
+              <Text>{manifest.decision.question}</Text>
+              <Text type="supporting">Guidance: {manifest.decision.reportGuidance}</Text>
+              <Text type="supporting">Trusted metrics: {manifest.decision.trustedMetrics.join(', ')}</Text>
+            </VStack>
+          </Section>
+        )}
 
         {manifest.arms && manifest.arms.length < ALL_ARMS.length && (
           <Banner

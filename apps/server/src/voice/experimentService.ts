@@ -2,6 +2,7 @@ import path from 'node:path';
 import { prisma } from '../db/client.js';
 import { config } from '../config.js';
 import { DEFAULT_ANCHOR_SCENARIOS, DEFAULT_ARMS } from './arms.js';
+import { getDecisionTemplate } from './decisionCatalog.js';
 import { runReplay } from './replay.js';
 import { generateReports } from './report.js';
 import type { ExperimentManifest } from './types.js';
@@ -11,6 +12,7 @@ export interface StartReplayExperimentInput {
   sampleSize?: number;
   scenarios?: string[];
   arms?: string[];
+  decisionTemplateId?: string;
 }
 
 export interface StartedExperiment {
@@ -19,9 +21,16 @@ export interface StartedExperiment {
 }
 
 export function buildReplayManifest(input: StartReplayExperimentInput = {}): ExperimentManifest {
-  const selectedArms = DEFAULT_ARMS.filter((arm) => !input.arms || input.arms.includes(arm.id))
+  const decision = input.decisionTemplateId ? getDecisionTemplate(input.decisionTemplateId) : null;
+  if (decision && decision.status !== 'executable') {
+    throw new Error(`Decision template is not executable yet: ${decision.title}`);
+  }
+
+  const requestedArms = input.arms ?? decision?.defaultArms;
+  const requestedScenarios = input.scenarios ?? decision?.defaultScenarios;
+  const selectedArms = DEFAULT_ARMS.filter((arm) => !requestedArms || requestedArms.includes(arm.id))
     .filter(isArmConfigured);
-  const selectedScenarios = input.scenarios ?? [...DEFAULT_ANCHOR_SCENARIOS];
+  const selectedScenarios = requestedScenarios ?? [...DEFAULT_ANCHOR_SCENARIOS];
   if (selectedArms.length === 0) {
     throw new Error('No configured replay arms are available for the selected experiment.');
   }
@@ -32,8 +41,18 @@ export function buildReplayManifest(input: StartReplayExperimentInput = {}): Exp
   return {
     name: input.name?.trim() || `voice-experiment-${new Date().toISOString()}`,
     mode: 'replay',
-    sampleSize: input.sampleSize ?? 20,
+    sampleSize: input.sampleSize ?? decision?.recommendedSampleSize ?? 20,
     statsSeed: Date.now(),
+    decision: decision
+      ? {
+          templateId: decision.id,
+          level: decision.level,
+          question: decision.question,
+          trustedMetrics: decision.trustedMetrics,
+          ignoredMetrics: decision.ignoredMetrics,
+          reportGuidance: decision.reportGuidance,
+        }
+      : undefined,
     arms: selectedArms,
     scenarios: selectedScenarios,
     matrix: selectedArms.flatMap((arm) =>

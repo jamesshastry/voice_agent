@@ -124,6 +124,20 @@ Run replay experiments from the CLI:
 npm run experiment:replay
 ```
 
+Start from a decision template:
+
+```bash
+EXPERIMENT_DECISION=s2s-vs-cascaded EXPERIMENT_N=8 npm run experiment:replay
+```
+
+Optional CLI overrides:
+
+```bash
+EXPERIMENT_ARMS=baseline,cascaded-openai \
+EXPERIMENT_SCENARIOS=coaching_reflective,quick_scheduling_qa \
+npm run experiment:replay
+```
+
 Replay runs require WAV fixture audio for each selected scenario. The runner now
 fails loudly if selected fixture files are missing. For local smoke tests on
 macOS, generate synthetic fixture audio from scenario transcripts:

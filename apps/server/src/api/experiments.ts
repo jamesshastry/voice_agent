@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { prisma } from '../db/client.js';
 import { createReplayExperiment, executeReplayExperiment } from '../voice/experimentService.js';
+import { listDecisionTemplates } from '../voice/decisionCatalog.js';
 
 const voteSchema = z.object({
   scenario: z.string(),
@@ -14,12 +15,15 @@ const voteSchema = z.object({
 
 const startRunSchema = z.object({
   name: z.string().min(1).optional(),
-  sampleSize: z.number().int().min(1).max(50).default(8),
+  sampleSize: z.number().int().min(1).max(50).optional(),
   scenarios: z.array(z.string()).min(1).optional(),
   arms: z.array(z.string()).min(1).optional(),
+  decisionTemplateId: z.string().min(1).optional(),
 });
 
 export const experimentRoutes: FastifyPluginAsync = async (app) => {
+  app.get('/api/experiments/decisions', async () => listDecisionTemplates());
+
   app.post('/api/experiments/runs', async (req, reply) => {
     const body = startRunSchema.parse(req.body ?? {});
     const started = await createReplayExperiment(body);
