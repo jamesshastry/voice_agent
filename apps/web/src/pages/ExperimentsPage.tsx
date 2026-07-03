@@ -58,6 +58,20 @@ interface TurnRow extends Record<string, unknown> {
   e2eLatencyMs: number | null;
 }
 
+interface MetricEvent {
+  name: string;
+  at: number;
+  data?: Record<string, unknown>;
+}
+
+interface EventRow extends Record<string, unknown> {
+  id: string;
+  name: string;
+  at: string;
+  offsetMs: number;
+  data: string;
+}
+
 interface RunRow extends Record<string, unknown> {
   id: string;
   name: string;
@@ -375,6 +389,8 @@ function RunDetail({ run, onChanged }: { run: ExperimentRun; onChanged: () => Pr
   const manifest = parseManifest(run.manifest);
   const firstPair = findFirstUnvotedPair(turns, votes);
   const [status, setStatus] = useState<string | null>(null);
+  const [traceTurnId, setTraceTurnId] = useState<string | null>(null);
+  const traceTurn = turns.find((turn) => turn.id === traceTurnId) ?? turns[0] ?? null;
 
   const vote = async (winner: 'A' | 'B' | 'tie'): Promise<void> => {
     if (!firstPair) return;
@@ -475,13 +491,85 @@ function RunDetail({ run, onChanged }: { run: ExperimentRun; onChanged: () => Pr
           />
         )}
 
-        <ExperimentTable turns={turns} />
+        {traceTurn && <TraceTimeline turn={traceTurn} />}
+
+        <ExperimentTable turns={turns} onTrace={setTraceTurnId} />
       </VStack>
     </Section>
   );
 }
 
-function ExperimentTable({ turns }: { turns: ExperimentTurnMetric[] }): JSX.Element {
+function TraceTimeline({ turn }: { turn: ExperimentTurnMetric }): JSX.Element {
+  const events = parseEvents(turn.events);
+  const rows = useMemo<EventRow[]>(() => {
+    const firstAt = events[0]?.at ?? 0;
+    return events.map((event, index) => ({
+      id: `${event.name}-${index}`,
+      name: event.name,
+      at: new Date(event.at).toLocaleTimeString(),
+      offsetMs: event.at - firstAt,
+      data: event.data ? JSON.stringify(event.data) : '',
+    }));
+  }, [events]);
+
+  const metrics = parseMetrics(turn.metrics);
+
+  const columns: TableColumn<EventRow>[] = [
+    { key: 'name', header: 'Event', width: proportional(1.5) },
+    { key: 'at', header: 'Time', width: pixel(120) },
+    {
+      key: 'offsetMs',
+      header: '+ms',
+      width: pixel(84),
+      renderCell: (row) => <Text hasTabularNumbers>{row.offsetMs.toFixed(0)}</Text>,
+    },
+    { key: 'data', header: 'Data', width: proportional(2) },
+  ];
+
+  return (
+    <Section variant="muted" padding={4}>
+      <VStack gap={3}>
+        <HStack gap={3} wrap="wrap" align="center">
+          <StackItem size="fill">
+            <Text type="large">Turn trace</Text>
+            <Text type="supporting">
+              {turn.scenario} · {turn.arm} · turn {turn.turnIndex} · sample {turn.sampleIndex}
+            </Text>
+          </StackItem>
+          <Badge variant="neutral" label={turn.path} />
+        </HStack>
+        <HStack gap={2} wrap="wrap">
+          <Badge variant="info" label={`E2E ${formatMetric(metrics.e2eLatencyMs)}`} />
+          <Badge variant="blue" label={`STT ${formatMetric(metrics.sttLatencyMs)}`} />
+          <Badge variant="purple" label={`LLM TTFT ${formatMetric(metrics.llmTtftMs)}`} />
+          <Badge variant="teal" label={`TTS TTFB ${formatMetric(metrics.ttsTtfbMs)}`} />
+        </HStack>
+        {rows.length === 0 ? (
+          <EmptyPanel title="No events recorded" description="This turn has metrics but no raw event timeline." />
+        ) : (
+          <div className="table-region">
+            <Table
+              data={rows}
+              columns={columns}
+              idKey="id"
+              density="compact"
+              dividers="rows"
+              textOverflow="truncate"
+            />
+          </div>
+        )}
+      </VStack>
+    </Section>
+  );
+}
+
+function ExperimentTable({
+  turns,
+  onTrace,
+}: {
+  turns: ExperimentTurnMetric[];
+  onTrace: (turnId: string) => void;
+}): JSX.Element {
   const rows = useMemo<TurnRow[]>(
     () =>
       turns.map((turn) => ({
@@ -508,6 +596,14 @@ function ExperimentTable({ turns }: { turns: ExperimentTurnMetric[] }): JSX.Elem
       width: pixel(96),
       renderCell: (row) => (
         <Text hasTabularNumbers>{typeof row.e2eLatencyMs === 'number' ? row.e2eLatencyMs.toFixed(1) : 'n/a'}</Text>
+      ),
+    },
+    {
+      key: 'id',
+      header: '',
+      width: pixel(88),
+      renderCell: (row) => (
+        <Button label="Trace" variant="ghost" clickAction={() => onTrace(row.id)} />
       ),
     },
   ];
@@ -580,11 +676,31 @@ function findFirstUnvotedPair(
   return null;
 }
 
-function parseMetrics(metrics: string): { e2eLatencyMs?: number } {
+function parseMetrics(metrics: string): {
+  e2eLatencyMs?: number;
+  sttLatencyMs?: number;
+  llmTtftMs?: number;
+  ttsTtfbMs?: number;
+} {
   try {
-    return JSON.parse(metrics) as { e2eLatencyMs?: number };
+    return JSON.parse(metrics) as {
+      e2eLatencyMs?: number;
+      sttLatencyMs?: number;
+      llmTtftMs?: number;
+      ttsTtfbMs?: number;
+    };
   } catch (err) {
     return { e2eLatencyMs: undefined };
+  }
+}
+
+function parseEvents(events: string): MetricEvent[] {
+  try {
+    const parsed = JSON.parse(events) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(isMetricEvent);
+  } catch (err) {
+    return [];
   }
 }
 
@@ -599,6 +715,19 @@ function parseManifest(manifest: string): Manifest {
 function average(values: number[]): number | null {
   if (values.length === 0) return null;
   return values.reduce((sum, value) => sum + value, 0) / values.length;
+}
+
+function isMetricEvent(value: unknown): value is MetricEvent {
+  return Boolean(
+    value &&
+      typeof value === 'object' &&
+      typeof (value as { name?: unknown }).name === 'string' &&
+      typeof (value as { at?: unknown }).at === 'number',
+  );
+}
+
+function formatMetric(value: number | undefined): string {
+  return typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)} ms` : 'n/a';
 }
 
 function statusVariant(status: string): 'neutral' | 'info' | 'success' | 'warning' | 'error' {
