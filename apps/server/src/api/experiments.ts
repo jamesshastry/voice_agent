@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from 'fastify';
+import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { prisma } from '../db/client.js';
 import { createReplayExperiment, executeReplayExperiment } from '../voice/experimentService.js';
@@ -47,6 +48,20 @@ export const experimentRoutes: FastifyPluginAsync = async (app) => {
     });
     if (!run) return reply.status(404).send({ error: 'not_found' });
     return run;
+  });
+
+  app.get('/api/experiments/runs/:id/turns/:turnId/audio', async (req, reply) => {
+    const { id, turnId } = req.params as { id: string; turnId: string };
+    const turn = await prisma.experimentTurnMetric.findFirst({
+      where: { id: turnId, runId: id },
+    });
+    if (!turn?.audioPath) return reply.status(404).send({ error: 'audio_not_found' });
+    try {
+      const audio = await readFile(turn.audioPath);
+      return reply.type('audio/wav').send(audio);
+    } catch {
+      return reply.status(404).send({ error: 'audio_not_found' });
+    }
   });
 
   app.post('/api/experiments/runs/:id/votes', async (req, reply) => {

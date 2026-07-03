@@ -1,7 +1,21 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Button } from '@astryxdesign/core/Button';
+import { Section } from '@astryxdesign/core/Section';
+import { HStack, StackItem, VStack } from '@astryxdesign/core/Stack';
+import { Text } from '@astryxdesign/core/Text';
+import { useParams } from 'react-router-dom';
 import { api, type Task, type TaskTargetWithTarget } from '../api/client.js';
 import { useEventStream } from '../api/sse.js';
+import {
+  ConfirmDeleteButton,
+  ErrorBanner,
+  LinkButton,
+  LabeledStatus,
+  PageHeader,
+  Stat,
+  StatGrid,
+  StatusBadge,
+} from '../components/ui.js';
 
 export function TaskDetailPage(): JSX.Element {
   const { id } = useParams<{ id: string }>();
@@ -23,53 +37,71 @@ export function TaskDetailPage(): JSX.Element {
 
   useEventStream(useCallback(() => void refresh(), [refresh]));
 
-  if (!task) return <div>{error ?? 'Loading…'}</div>;
+  if (!task) {
+    return (
+      <VStack gap={4}>
+        <PageHeader title="Task detail" description="Loading the current task state." />
+        <ErrorBanner error={error} />
+        {!error && <Text type="supporting">Loading task...</Text>}
+      </VStack>
+    );
+  }
 
   const isCancellable = task.status !== 'COMPLETED' && task.status !== 'CANCELLED' && task.status !== 'FAILED';
 
   return (
-    <div>
-      <div className="toolbar">
-        <h2>{task.title}</h2>
-        <span className={`status-pill ${pillClass(task.status)}`}>{task.status}</span>
-        <span className="spacer" />
-        <Link to="/"><button className="secondary">← Back</button></Link>
-        {isCancellable && (
-          <button
-            className="danger"
-            onClick={async () => {
-              if (!confirm('Cancel this task?')) return;
-              await api.cancelTask(task.id);
-              await refresh();
-            }}
-          >
-            Cancel
-          </button>
-        )}
-      </div>
+    <VStack gap={5}>
+      <PageHeader
+        title={task.title}
+        description={task.context || 'Task state and target progress.'}
+        meta={<LabeledStatus status={task.status} />}
+        actions={
+          <HStack gap={2}>
+            <LinkButton to="/" label="Back to tasks" />
+            {isCancellable && (
+              <ConfirmDeleteButton
+                label="Cancel task"
+                confirmation="Cancel this task? Running outreach for this task will stop."
+                onConfirm={async () => {
+                  await api.cancelTask(task.id);
+                  await refresh();
+                }}
+              />
+            )}
+          </HStack>
+        }
+      />
 
-      <div className="card">
-        <div className="row-meta">Kind: {task.kind}</div>
-        <div className="row-meta">Created: {new Date(task.createdAt).toLocaleString()}</div>
-        <div className="row-meta">Timeout at: {new Date(task.timeoutAt).toLocaleString()}</div>
-        {task.context && (
-          <p style={{ marginTop: '0.7rem' }}>{task.context}</p>
-        )}
-        {task.resultSummary && (
-          <div className="card" style={{ background: 'var(--bg)', marginTop: '0.7rem' }}>
-            <strong>Summary</strong>
-            <p style={{ marginTop: '0.4rem' }}>{task.resultSummary}</p>
-          </div>
-        )}
-      </div>
+      <StatGrid>
+        <Stat label="Targets" value={task.targets?.length ?? 0} />
+        <Stat label="Created" value={new Date(task.createdAt).toLocaleDateString()} description={new Date(task.createdAt).toLocaleTimeString()} />
+        <Stat label="Timeout" value={new Date(task.timeoutAt).toLocaleDateString()} description={new Date(task.timeoutAt).toLocaleTimeString()} />
+      </StatGrid>
 
-      <h3>Targets</h3>
-      <div className="card">
-        {(task.targets ?? []).map((tt) => (
-          <TargetRow key={tt.id} tt={tt} />
-        ))}
-      </div>
-    </div>
+      <ErrorBanner error={error} />
+
+      <Section padding={4}>
+        <VStack gap={3}>
+          <Text type="label">Task summary</Text>
+          <Text type="supporting">Kind: {task.kind}</Text>
+          {task.resultSummary ? (
+            <Text textWrap="pretty">{task.resultSummary}</Text>
+          ) : (
+            <Text type="supporting">No result summary yet. This task is still collecting outcomes or has not produced a final summary.</Text>
+          )}
+        </VStack>
+      </Section>
+
+      <Section padding={4}>
+        <VStack gap={3}>
+          <Text type="label">Targets</Text>
+          {(task.targets ?? []).length === 0 && <Text type="supporting">No targets are attached to this task.</Text>}
+          {(task.targets ?? []).map((tt) => (
+            <TargetRow key={tt.id} tt={tt} />
+          ))}
+        </VStack>
+      </Section>
+    </VStack>
   );
 }
 
@@ -82,26 +114,21 @@ function TargetRow({ tt }: { tt: TaskTargetWithTarget }): JSX.Element {
     // not a group_coordination task — no ask
   }
   return (
-    <div className="list-row">
-      <div>
-        <div>
-          <strong>{tt.target.name}</strong>{' '}
-          <span className="row-meta">({tt.target.kind} · {tt.target.phoneE164})</span>
-        </div>
-        {ask && <div className="row-meta">Ask: {ask}</div>}
-        <div className="row-meta">
-          {tt.attemptCount} attempt{tt.attemptCount === 1 ? '' : 's'}
-          {tt.responses && tt.responses.length > 0 && ` · ${tt.responses.length} response(s)`}
-        </div>
-      </div>
-      <span className={`status-pill ${pillClass(tt.status)}`}>{tt.status}</span>
-    </div>
+    <HStack className="row-surface" gap={4} align="center">
+      <StackItem size="fill">
+        <VStack gap={1}>
+          <Text weight="semibold">{tt.target.name}</Text>
+          <Text type="supporting">
+            {tt.target.kind} · {tt.target.phoneE164}
+          </Text>
+          {ask && <Text type="supporting">Ask: {ask}</Text>}
+          <Text type="supporting">
+            {tt.attemptCount} attempt{tt.attemptCount === 1 ? '' : 's'}
+            {tt.responses && tt.responses.length > 0 && ` · ${tt.responses.length} response(s)`}
+          </Text>
+        </VStack>
+      </StackItem>
+      <StatusBadge status={tt.status} />
+    </HStack>
   );
-}
-
-function pillClass(status: string): string {
-  if (status === 'COMPLETED' || status === 'RESPONDED') return 'completed';
-  if (status === 'FAILED' || status === 'UNREACHABLE' || status === 'OPTED_OUT') return 'failed';
-  if (status === 'RUNNING' || status === 'AWAITING_RESPONSES' || status === 'CONTACTING') return 'running';
-  return '';
 }

@@ -1,20 +1,107 @@
-import { useEffect, useState } from 'react';
-import { api, type ExperimentRun } from '../api/client.js';
+import { useEffect, useMemo, useState } from 'react';
+import { Badge } from '@astryxdesign/core/Badge';
+import { Banner } from '@astryxdesign/core/Banner';
+import { Button } from '@astryxdesign/core/Button';
+import { FormLayout } from '@astryxdesign/core/FormLayout';
+import { MultiSelector } from '@astryxdesign/core/MultiSelector';
+import { NumberInput } from '@astryxdesign/core/NumberInput';
+import { Section } from '@astryxdesign/core/Section';
+import { HStack, StackItem, VStack } from '@astryxdesign/core/Stack';
+import { Table } from '@astryxdesign/core/Table';
+import { pixel, proportional, type TableColumn } from '@astryxdesign/core/Table/utils';
+import { Text } from '@astryxdesign/core/Text';
+import { TextInput } from '@astryxdesign/core/TextInput';
+import {
+  api,
+  type ExperimentRun,
+  type ExperimentTurnMetric,
+  type ExperimentVote,
+} from '../api/client.js';
+import {
+  EmptyPanel,
+  ErrorBanner,
+  PageHeader,
+  Stat,
+  StatGrid,
+  readableError,
+} from '../components/ui.js';
+
+const DEFAULT_SCENARIOS = [
+  { value: 'coaching_reflective', label: 'Coaching reflective' },
+  { value: 'doctor_appointment', label: 'Doctor appointment' },
+  { value: 'difficult_conversation', label: 'Difficult conversation' },
+];
+
+const ALL_SCENARIOS = [
+  ...DEFAULT_SCENARIOS,
+  { value: 'team_coordination', label: 'Team coordination' },
+  { value: 'quick_scheduling_qa', label: 'Quick scheduling QA' },
+  { value: 'multilingual_accented', label: 'Multilingual accented' },
+];
+
+const ALL_ARMS = [
+  { value: 'baseline', label: 'Baseline S2S marin' },
+  { value: 's2s-cedar-fast-vad', label: 'S2S cedar fast VAD' },
+  { value: 'cascaded-openai', label: 'Cascaded OpenAI' },
+  { value: 'cascaded-deepgram-elevenlabs', label: 'Cascaded Deepgram + ElevenLabs' },
+];
+
+interface TurnRow extends Record<string, unknown> {
+  id: string;
+  scenario: string;
+  arm: string;
+  path: string;
+  turnIndex: number;
+  sampleIndex: number;
+  e2eLatencyMs: number | null;
+}
+
+interface RunRow extends Record<string, unknown> {
+  id: string;
+  name: string;
+  mode: string;
+  status: string;
+  createdAt: string;
+  turns: number;
+  votes: number;
+}
+
+interface Manifest {
+  sampleSize?: number;
+  arms?: Array<{ id: string; label?: string }>;
+  scenarios?: string[];
+  matrix?: Array<{ arm: string; scenario: string }>;
+}
 
 export function ExperimentsPage(): JSX.Element {
   const [runs, setRuns] = useState<ExperimentRun[]>([]);
   const [selected, setSelected] = useState<ExperimentRun | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [name, setName] = useState('');
   const [sampleSize, setSampleSize] = useState(20);
+  const [scenarios, setScenarios] = useState<string[]>(DEFAULT_SCENARIOS.map((scenario) => scenario.value));
+  const [arms, setArms] = useState<string[]>(ALL_ARMS.map((arm) => arm.value));
 
   useEffect(() => {
     void refreshRuns();
   }, []);
 
   const refreshRuns = async (): Promise<void> => {
-    setRuns(await api.listExperimentRuns());
+    setLoadError(null);
+    try {
+      const nextRuns = await api.listExperimentRuns();
+      setRuns(nextRuns);
+      if (selected) {
+        setSelected(await api.getExperimentRun(selected.id));
+      }
+    } catch (err) {
+      setLoadError(String(err));
+    } finally {
+      setLoading(false);
+    }
   };
 
   const startRun = async (): Promise<void> => {
@@ -24,9 +111,13 @@ export function ExperimentsPage(): JSX.Element {
       const run = await api.startExperimentRun({
         name: name.trim() || undefined,
         sampleSize,
+        scenarios,
+        arms,
       });
+      const fullRun = await api.getExperimentRun(run.id);
+      setSelected(fullRun);
+      setName('');
       await refreshRuns();
-      setSelected(await api.getExperimentRun(run.id));
     } catch (err) {
       setError(String(err));
     } finally {
@@ -35,72 +126,177 @@ export function ExperimentsPage(): JSX.Element {
   };
 
   const open = async (id: string): Promise<void> => {
-    setSelected(await api.getExperimentRun(id));
+    setLoadError(null);
+    try {
+      setSelected(await api.getExperimentRun(id));
+    } catch (err) {
+      setLoadError(String(err));
+    }
   };
 
+  const runRows = useMemo<RunRow[]>(
+    () =>
+      runs.map((run) => ({
+        id: run.id,
+        name: run.name,
+        mode: run.mode,
+        status: run.status,
+        createdAt: new Date(run.createdAt).toLocaleString(),
+        turns: run._count?.turns ?? 0,
+        votes: run._count?.votes ?? 0,
+      })),
+    [runs],
+  );
+  const runColumns = useMemo<TableColumn<RunRow>[]>(
+    () => [
+      {
+        key: 'name',
+        header: 'Run',
+        width: proportional(2),
+        renderCell: (row) => (
+          <button className="table-link" type="button" onClick={() => void open(row.id)}>
+            {row.name}
+          </button>
+        ),
+      },
+      {
+        key: 'mode',
+        header: 'Mode',
+        width: pixel(96),
+        renderCell: (row) => <Badge variant="neutral" label={row.mode} />,
+      },
+      {
+        key: 'status',
+        header: 'Status',
+        width: pixel(112),
+        renderCell: (row) => <Badge variant={statusVariant(row.status)} label={row.status} />,
+      },
+      { key: 'turns', header: 'Turns', width: pixel(84) },
+      { key: 'votes', header: 'Votes', width: pixel(84) },
+      { key: 'createdAt', header: 'Created', width: proportional(1.4) },
+    ],
+    [],
+  );
+
   return (
-    <div>
-      <h2>Experiments</h2>
-      {error && <div className="card" style={{ color: 'var(--error)' }}>{error}</div>}
-      <div className="card">
-        <h3>Start replay experiment</h3>
-        <div className="field">
-          <label>Run name</label>
-          <input
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            placeholder="voice experiment"
-          />
-        </div>
-        <div className="field">
-          <label>Usable samples per turn</label>
-          <input
-            type="number"
-            min={1}
-            max={50}
-            value={sampleSize}
-            onChange={(event) => setSampleSize(Number.parseInt(event.target.value, 10) || 1)}
-          />
-          <div className="row-meta">
-            The runner collects one extra warm-up sample and discards it.
-          </div>
-        </div>
-        <div className="toolbar">
-          <button onClick={() => void startRun()} disabled={starting}>
-            {starting ? 'Starting...' : 'Start anchor matrix'}
-          </button>
-          <button className="secondary" onClick={() => void refreshRuns()}>
-            Refresh
-          </button>
-        </div>
-        <div className="row-meta">
-          Uses the default anchor scenarios and all configured arms. Arms missing
-          optional provider keys are skipped by the server.
-        </div>
-      </div>
-      <div className="card">
-        <h3>Runs</h3>
-        {runs.length === 0 && <div className="row-meta">No experiment runs yet.</div>}
-        {runs.map((run) => (
-          <div key={run.id} className="row">
-            <div>
-              <strong>{run.name}</strong>
-              <div className="row-meta">
-                {run.mode} · {run._count?.turns ?? 0} turns · {run._count?.votes ?? 0} votes
-              </div>
+    <VStack gap={5}>
+      <PageHeader
+        title="Experiments"
+        description="Start replay runs, compare voice architecture arms, and capture blind A/B decisions from the web using the same backend as the CLI."
+        actions={<Button label="Refresh runs" variant="secondary" clickAction={refreshRuns} />}
+      />
+
+      <StatGrid>
+        <Stat label="Runs" value={runs.length} />
+        <Stat label="Selected scenarios" value={scenarios.length} description="Anchor-first by default" />
+        <Stat label="Selected arms" value={arms.length} description="Provider-gated arms may be skipped" />
+      </StatGrid>
+
+      <ErrorBanner title="Experiment did not start" error={error} />
+      <ErrorBanner title="Experiment data did not load" error={loadError} />
+
+      <Section padding={4}>
+        <VStack gap={4}>
+          <Text type="large">Start replay experiment</Text>
+          <FormLayout>
+            <TextInput
+              label="Run name"
+              value={name}
+              onChange={setName}
+              placeholder="voice experiment"
+              isOptional
+            />
+            <NumberInput
+              label="Usable samples per turn"
+              description="The runner collects one extra warm-up sample and discards it."
+              value={sampleSize}
+              onChange={setSampleSize}
+              min={1}
+              max={50}
+              step={1}
+              isIntegerOnly
+              units="samples"
+            />
+            <MultiSelector
+              label="Scenarios"
+              value={scenarios}
+              onChange={setScenarios}
+              options={ALL_SCENARIOS}
+              triggerDisplay="badges"
+              hasSelectAll
+              selectAllLabel="Select all scenarios"
+            />
+            <MultiSelector
+              label="Arms"
+              value={arms}
+              onChange={setArms}
+              options={ALL_ARMS}
+              triggerDisplay="count"
+              hasSelectAll
+              selectAllLabel="Select all arms"
+            />
+          </FormLayout>
+          <HStack gap={2} align="center" wrap="wrap">
+            <Button
+              label="Start run"
+              variant="primary"
+              isLoading={starting}
+              isDisabled={scenarios.length === 0 || arms.length === 0}
+              clickAction={startRun}
+            />
+            <Text type="supporting">
+              Missing provider keys are skipped by the server; the manifest records replay-executable arms.
+            </Text>
+          </HStack>
+        </VStack>
+      </Section>
+
+      <Section padding={4}>
+        <VStack gap={4}>
+          <HStack gap={3} align="center">
+            <StackItem size="fill">
+              <Text type="large">Runs</Text>
+            </StackItem>
+            {loading && <Text type="supporting">Loading...</Text>}
+          </HStack>
+          {!loading && runs.length === 0 ? (
+            <EmptyPanel
+              title="No experiment runs yet"
+              description="Start a replay experiment to generate turns, metrics, and blind comparison pairs."
+            />
+          ) : (
+            <div className="table-region">
+              <Table
+                data={runRows}
+                idKey="id"
+                density="compact"
+                dividers="rows"
+                hasHover
+                columns={runColumns}
+              />
             </div>
-            <button className="secondary" onClick={() => void open(run.id)}>Open</button>
-          </div>
-        ))}
-      </div>
-      {selected && <RunDetail run={selected} />}
-    </div>
+          )}
+        </VStack>
+      </Section>
+
+      {selected && (
+        <RunDetail
+          run={selected}
+          onChanged={async () => {
+            setSelected(await api.getExperimentRun(selected.id));
+            await refreshRuns();
+          }}
+        />
+      )}
+    </VStack>
   );
 }
 
-function RunDetail({ run }: { run: ExperimentRun }): JSX.Element {
+function RunDetail({ run, onChanged }: { run: ExperimentRun; onChanged: () => Promise<void> }): JSX.Element {
   const turns = run.turns ?? [];
-  const firstPair = findFirstPair(turns);
+  const votes = run.votes ?? [];
+  const manifest = parseManifest(run.manifest);
+  const firstPair = findFirstUnvotedPair(turns, votes);
   const [status, setStatus] = useState<string | null>(null);
 
   const vote = async (winner: 'A' | 'B' | 'tie'): Promise<void> => {
@@ -112,79 +308,211 @@ function RunDetail({ run }: { run: ExperimentRun }): JSX.Element {
       armB: firstPair.armB,
       winner,
     });
-    setStatus('Vote saved');
+    setStatus('Vote saved. Next comparison loaded.');
+    await onChanged();
   };
 
+  const averageLatency = average(
+    turns
+      .map((turn) => parseMetrics(turn.metrics).e2eLatencyMs)
+      .filter((value): value is number => typeof value === 'number'),
+  );
+
   return (
-    <div className="card" style={{ marginTop: '1rem' }}>
-      <h3>{run.name}</h3>
-      <ExperimentTable turns={turns} />
-      {firstPair && (
-        <div style={{ marginTop: '1rem' }}>
-          <h3>Blind A/B vote</h3>
-          <div className="row-meta">
-            {firstPair.scenario}, turn {firstPair.turnIndex}
-          </div>
-          <div className="toolbar">
-            <button className="secondary" onClick={() => void vote('A')}>A wins</button>
-            <button className="secondary" onClick={() => void vote('B')}>B wins</button>
-            <button className="secondary" onClick={() => void vote('tie')}>Tie</button>
-          </div>
-          {status && <div className="row-meta">{status}</div>}
-        </div>
-      )}
+    <Section padding={4}>
+      <VStack gap={4}>
+        <HStack gap={3} align="start" wrap="wrap">
+          <StackItem size="fill">
+            <VStack gap={1}>
+              <Text type="large">{run.name}</Text>
+              <Text type="supporting">
+                {manifest.scenarios?.length ?? 0} scenarios · {manifest.arms?.length ?? 0} arms · {manifest.matrix?.length ?? 0} matrix cells
+              </Text>
+            </VStack>
+          </StackItem>
+          <Badge variant={statusVariant(run.status)} label={run.status} />
+        </HStack>
+
+        {run.status === 'FAILED' && run.error && (
+          <Banner status="error" title="Run failed" description={run.error} />
+        )}
+
+        <StatGrid>
+          <Stat label="Turns" value={turns.length} />
+          <Stat label="Votes" value={votes.length} />
+          <Stat label="Avg latency" value={averageLatency === null ? 'n/a' : `${averageLatency.toFixed(1)} ms`} />
+        </StatGrid>
+
+        {manifest.arms && manifest.arms.length < ALL_ARMS.length && (
+          <Banner
+            status="warning"
+            title="Some arms did not run"
+            description="The backend skipped arms that require provider keys missing from this environment."
+          />
+        )}
+
+        {firstPair ? (
+          <Section variant="muted" padding={4}>
+            <VStack gap={3}>
+              <Text type="large">Blind A/B vote</Text>
+              <Text type="supporting">
+                {firstPair.scenario}, turn {firstPair.turnIndex}, sample {firstPair.sampleIndex}. Pick the better clip, or mark a tie.
+              </Text>
+              <HStack gap={3} wrap="wrap" align="start">
+                <VStack gap={1}>
+                  <Badge variant="blue" label="Clip A" />
+                  <audio controls src={api.experimentClipUrl(run.id, firstPair.turnAId)} />
+                </VStack>
+                <VStack gap={1}>
+                  <Badge variant="teal" label="Clip B" />
+                  <audio controls src={api.experimentClipUrl(run.id, firstPair.turnBId)} />
+                </VStack>
+              </HStack>
+              <HStack gap={2} wrap="wrap">
+                <Button label="A wins" variant="secondary" clickAction={() => vote('A')} />
+                <Button label="B wins" variant="secondary" clickAction={() => vote('B')} />
+                <Button label="Tie" variant="secondary" clickAction={() => vote('tie')} />
+              </HStack>
+              {status && <Banner status="success" title={status} isDismissable />}
+            </VStack>
+          </Section>
+        ) : (
+          <Banner
+            status="info"
+            title="No unvoted pair is available"
+            description="Run at least two arms for the same scenario and turn, or all available pairs have already been voted."
+          />
+        )}
+
+        <ExperimentTable turns={turns} />
+      </VStack>
+    </Section>
+  );
+}
+
+function ExperimentTable({ turns }: { turns: ExperimentTurnMetric[] }): JSX.Element {
+  const rows = useMemo<TurnRow[]>(
+    () =>
+      turns.map((turn) => ({
+        id: turn.id,
+        scenario: turn.scenario,
+        arm: turn.arm,
+        path: turn.path,
+        turnIndex: turn.turnIndex,
+        sampleIndex: turn.sampleIndex,
+        e2eLatencyMs: parseMetrics(turn.metrics).e2eLatencyMs ?? null,
+      })),
+    [turns],
+  );
+
+  const columns: TableColumn<TurnRow>[] = [
+    { key: 'scenario', header: 'Scenario', width: proportional(1.4) },
+    { key: 'arm', header: 'Arm', width: proportional(1.6) },
+    { key: 'path', header: 'Path', width: proportional(1) },
+    { key: 'turnIndex', header: 'Turn', width: pixel(72) },
+    { key: 'sampleIndex', header: 'Sample', width: pixel(84) },
+    {
+      key: 'e2eLatencyMs',
+      header: 'E2E ms',
+      width: pixel(96),
+      renderCell: (row) => (
+        <Text hasTabularNumbers>{typeof row.e2eLatencyMs === 'number' ? row.e2eLatencyMs.toFixed(1) : 'n/a'}</Text>
+      ),
+    },
+  ];
+
+  if (rows.length === 0) {
+    return (
+      <EmptyPanel
+        title="No turns recorded yet"
+        description="The run has been created, but replay metrics have not landed yet. Refresh in a moment."
+      />
+    );
+  }
+
+  return (
+    <div className="table-region">
+      <Table
+        data={rows}
+        columns={columns}
+        idKey="id"
+        density="compact"
+        dividers="grid"
+        hasHover
+        textOverflow="truncate"
+      />
     </div>
   );
 }
 
-function ExperimentTable({ turns }: { turns: NonNullable<ExperimentRun['turns']> }): JSX.Element {
-  return (
-    <table>
-      <thead>
-        <tr>
-          <th>Scenario</th>
-          <th>Arm</th>
-          <th>Path</th>
-          <th>Turn</th>
-          <th>E2E ms</th>
-        </tr>
-      </thead>
-      <tbody>
-        {turns.map((turn) => {
-          const metrics = JSON.parse(turn.metrics) as { e2eLatencyMs?: number };
-          return (
-            <tr key={turn.id}>
-              <td>{turn.scenario}</td>
-              <td>{turn.arm}</td>
-              <td>{turn.path}</td>
-              <td>{turn.turnIndex}</td>
-              <td>{metrics.e2eLatencyMs?.toFixed(1) ?? 'n/a'}</td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
-  );
-}
-
-function findFirstPair(turns: NonNullable<ExperimentRun['turns']>):
-  | { scenario: string; turnIndex: number; armA: string; armB: string }
-  | null {
+function findFirstUnvotedPair(
+  turns: ExperimentTurnMetric[],
+  votes: ExperimentVote[],
+): {
+  scenario: string;
+  turnIndex: number;
+  sampleIndex: number;
+  armA: string;
+  armB: string;
+  turnAId: string;
+  turnBId: string;
+} | null {
   for (const turn of turns) {
+    if (!turn.audioPath) continue;
     const match = turns.find(
       (candidate) =>
         candidate.scenario === turn.scenario &&
         candidate.turnIndex === turn.turnIndex &&
+        candidate.sampleIndex === turn.sampleIndex &&
+        Boolean(candidate.audioPath) &&
         candidate.arm !== turn.arm,
     );
-    if (match) {
-      return {
-        scenario: turn.scenario,
-        turnIndex: turn.turnIndex,
-        armA: turn.arm,
-        armB: match.arm,
-      };
-    }
+    if (!match) continue;
+    const alreadyVoted = votes.some(
+      (vote) =>
+        vote.scenario === turn.scenario &&
+        vote.turnIndex === turn.turnIndex &&
+        ((vote.armA === turn.arm && vote.armB === match.arm) ||
+          (vote.armA === match.arm && vote.armB === turn.arm)),
+    );
+    if (alreadyVoted) continue;
+    return {
+      scenario: turn.scenario,
+      turnIndex: turn.turnIndex,
+      sampleIndex: turn.sampleIndex,
+      armA: turn.arm,
+      armB: match.arm,
+      turnAId: turn.id,
+      turnBId: match.id,
+    };
   }
   return null;
+}
+
+function parseMetrics(metrics: string): { e2eLatencyMs?: number } {
+  try {
+    return JSON.parse(metrics) as { e2eLatencyMs?: number };
+  } catch (err) {
+    return { e2eLatencyMs: undefined };
+  }
+}
+
+function parseManifest(manifest: string): Manifest {
+  try {
+    return JSON.parse(manifest) as Manifest;
+  } catch (err) {
+    return {};
+  }
+}
+
+function average(values: number[]): number | null {
+  if (values.length === 0) return null;
+  return values.reduce((sum, value) => sum + value, 0) / values.length;
+}
+
+function statusVariant(status: string): 'neutral' | 'info' | 'success' | 'warning' | 'error' {
+  if (status === 'COMPLETED') return 'success';
+  if (status === 'FAILED') return 'error';
+  if (status === 'RUNNING') return 'info';
+  return 'neutral';
 }

@@ -240,6 +240,29 @@ Note: the **browser-facing Orchestrator** uses OpenAI Realtime's WebRTC
 mode and bypasses MediaBridge entirely — the browser talks directly to
 OpenAI. MediaBridge is *only* in the loop when Twilio is involved.
 
+### `server/voice/` — experimentation sandbox
+
+The voice sandbox compares voice-agent architecture decisions across CLI and
+web entrypoints. It is decision-oriented rather than product-flow-oriented:
+each experiment should name the decision being made, the candidate arms, the
+scenario, the trusted metrics, and the production-transfer caveat.
+
+Core concepts:
+
+- `VoiceBrain` — common runtime interface used by comparable experiment arms.
+- `ArmConfig` — one candidate configuration, such as S2S, cascaded,
+  browser-WebRTC, or vendor end-to-end.
+- `ScenarioManifest` — fixture, persona, rubric, and primary metric context.
+- `ExperimentManifest` — selected mode, arms, scenarios, and matrix.
+- Metrics and traces — normalized events used to derive latency, barge-in,
+  tool-use, quality, and reliability metrics.
+
+Current executable modes focus on replay and server-side arms. Planned modules
+include a decision catalog, trace timeline, browser WebRTC measurement, topology
+templates, failure injection, compliance checks, and decision-grade reports. See
+`docs/09-sandbox-design-plan.md`, `docs/10-sandbox-implementation-plan.md`, and
+`docs/11-decision-teaching-module.md`.
+
 ### `server/orchestration/` — the runtime (kind-aware via playbook lookup)
 
 - **`TaskWorker`** — long-running loop. Picks up `PENDING` tasks; for

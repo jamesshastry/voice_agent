@@ -1,7 +1,8 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { prisma } from '../db/client.js';
-import { pairwiseMedianDifference, summarizeDistribution } from './stats.js';
+import { hashSeed, pairwiseMedianDifference, summarizeDistribution } from './stats.js';
 import type { DerivedTurnMetrics } from './metrics.js';
+import type { ExperimentManifest } from './types.js';
 
 interface Row {
   scenario: string;
@@ -26,33 +27,43 @@ export async function generateReports(runId: string, output: { markdownPath: str
     audioPath: turn.audioPath,
   }));
 
-  await writeFile(output.markdownPath, markdownReport(run.name, rows));
-  await writeFile(output.htmlPath, htmlDashboard(run.name, rows));
+  const manifest = safeParseManifest(run.manifest);
+  await writeFile(output.markdownPath, markdownReport(run.name, rows, manifest.statsSeed ?? 1));
+  await writeFile(output.htmlPath, htmlDashboard(run.name, rows, manifest.statsSeed ?? 1));
 }
 
-function markdownReport(name: string, rows: readonly Row[]): string {
+function markdownReport(name: string, rows: readonly Row[], seed: number): string {
   const groups = groupRows(rows);
   const lines = [`# ${name}`, '', '| Scenario | Arm | Path | N | p50 E2E | p95 E2E | 95% CI median |', '|---|---|---:|---:|---:|---:|---|'];
   for (const [key, group] of groups) {
     const [scenario, arm, path] = key.split('|');
-    const summary = summarizeDistribution(group.map((row) => row.metrics.e2eLatencyMs).filter(isNumber));
+    const summary = summarizeDistribution(
+      group.map((row) => row.metrics.e2eLatencyMs).filter(isNumber),
+      hashSeed(key, seed),
+    );
     lines.push(
       `| ${scenario} | ${arm} | ${path} | ${summary.count} | ${format(summary.p50)} | ${format(summary.p95)} | ${summary.medianCi95 ? `${format(summary.medianCi95[0])} to ${format(summary.medianCi95[1])}` : 'n/a'} |`,
     );
   }
 
-  const arms = [...new Set(rows.map((row) => row.arm))];
-  if (arms.length >= 2) {
+  const comparisonGroups = groupRowsByScenarioPath(rows);
+  if (comparisonGroups.size > 0) {
     lines.push('', '## Pairwise E2E Median Differences', '');
-    for (let i = 0; i < arms.length; i += 1) {
-      for (let j = i + 1; j < arms.length; j += 1) {
-        const a = arms[i]!;
-        const b = arms[j]!;
-        const cmp = pairwiseMedianDifference(
-          rows.filter((row) => row.arm === a).map((row) => row.metrics.e2eLatencyMs).filter(isNumber),
-          rows.filter((row) => row.arm === b).map((row) => row.metrics.e2eLatencyMs).filter(isNumber),
-        );
-        lines.push(`- ${b} - ${a}: ${format(cmp.medianDiff)} ms, CI ${cmp.ci95 ? `${format(cmp.ci95[0])} to ${format(cmp.ci95[1])}` : 'n/a'}, significant=${cmp.significant}`);
+    for (const [scope, scopedRows] of comparisonGroups) {
+      const arms = [...new Set(scopedRows.map((row) => row.arm))];
+      if (arms.length < 2) continue;
+      lines.push(`### ${scope}`);
+      for (let i = 0; i < arms.length; i += 1) {
+        for (let j = i + 1; j < arms.length; j += 1) {
+          const a = arms[i]!;
+          const b = arms[j]!;
+          const cmp = pairwiseMedianDifference(
+            scopedRows.filter((row) => row.arm === a).map((row) => row.metrics.e2eLatencyMs).filter(isNumber),
+            scopedRows.filter((row) => row.arm === b).map((row) => row.metrics.e2eLatencyMs).filter(isNumber),
+            hashSeed(`${scope}|${a}|${b}`, seed),
+          );
+          lines.push(`- ${b} - ${a}: ${format(cmp.medianDiff)} ms, CI ${cmp.ci95 ? `${format(cmp.ci95[0])} to ${format(cmp.ci95[1])}` : 'n/a'}, significant=${cmp.significant}`);
+        }
       }
     }
   }
@@ -60,10 +71,13 @@ function markdownReport(name: string, rows: readonly Row[]): string {
   return `${lines.join('\n')}\n`;
 }
 
-function htmlDashboard(name: string, rows: readonly Row[]): string {
+function htmlDashboard(name: string, rows: readonly Row[], seed: number): string {
   const bodyRows = [...groupRows(rows)].map(([key, group]) => {
     const [scenario, arm, path] = key.split('|');
-    const summary = summarizeDistribution(group.map((row) => row.metrics.e2eLatencyMs).filter(isNumber));
+    const summary = summarizeDistribution(
+      group.map((row) => row.metrics.e2eLatencyMs).filter(isNumber),
+      hashSeed(key, seed),
+    );
     return `<tr><td>${escapeHtml(scenario ?? '')}</td><td>${escapeHtml(arm ?? '')}</td><td><span class="badge">${escapeHtml(path ?? '')}</span></td><td>${summary.count}</td><td>${format(summary.p50)}</td><td>${format(summary.p95)}</td></tr>`;
   });
   const audio = rows
@@ -85,6 +99,15 @@ function groupRows(rows: readonly Row[]): Map<string, Row[]> {
   return groups;
 }
 
+function groupRowsByScenarioPath(rows: readonly Row[]): Map<string, Row[]> {
+  const groups = new Map<string, Row[]>();
+  for (const row of rows) {
+    const key = `${row.scenario}|${row.path}`;
+    groups.set(key, [...(groups.get(key) ?? []), row]);
+  }
+  return groups;
+}
+
 function isNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
@@ -95,4 +118,12 @@ function format(value: number | null): string {
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] ?? char);
+}
+
+function safeParseManifest(value: string): Partial<ExperimentManifest> {
+  try {
+    return JSON.parse(value) as Partial<ExperimentManifest>;
+  } catch {
+    return {};
+  }
 }

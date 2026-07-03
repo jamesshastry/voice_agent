@@ -190,8 +190,11 @@ model ExperimentRun {
   id          String    @id @default(cuid())
   name        String
   mode        String
+  status      String    @default("PENDING") // PENDING|RUNNING|COMPLETED|FAILED
   manifest    String    // JSON string: arms, scenarios, sample size, provider config
+  error       String?
   createdAt   DateTime  @default(now())
+  startedAt   DateTime?
   completedAt DateTime?
 
   turns ExperimentTurnMetric[]

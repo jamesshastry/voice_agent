@@ -1,5 +1,32 @@
 # MISSION: Build a Voice-Agent Experimentation Framework
 
+## Status And Related Docs
+
+This file is the original implementation prompt for the experimentation
+framework. Keep it as detailed build context, but do not treat it as the only
+source of truth.
+
+Use these newer docs for the durable design and roadmap:
+
+- `docs/09-sandbox-design-plan.md` — what the sandbox should become, including
+  basic vs advanced decisions and target modules.
+- `docs/10-sandbox-implementation-plan.md` — phased implementation plan and
+  current gaps.
+- `docs/11-decision-teaching-module.md` — teaching material for decision makers
+  and developers.
+
+Current implementation status, at a high level:
+
+- Implemented foundation: shared backend for CLI/web experiments, `VoiceBrain`,
+  server-side S2S/cascaded arms, replay mode, scenarios, run persistence, JSONL
+  output, basic reports, and experiment web screens.
+- Partially implemented: provider adapters, latency metrics, cost model,
+  statistical summaries, and dashboard/reporting.
+- Not yet fully implemented: true streaming provider coverage, browser WebRTC
+  measurement, vendor end-to-end arms, failure injection, trace timeline,
+  decision catalog, VAQI-style voice UX scoring, topology templates, compliance
+  experiments, and teaching UI.
+
 You are working inside `voice_agent/` — a TypeScript monorepo (npm workspaces:
 `apps/server` = Fastify + Prisma/Postgres + OpenAI Realtime + Twilio; `apps/web` =
 Vite/React). Read `docs/02-architecture.md` and `docs/01-decisions.md` in full

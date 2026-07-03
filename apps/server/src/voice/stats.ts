@@ -39,14 +39,16 @@ export function bootstrapMedianCi(
   values: readonly number[],
   iterations = 1000,
   confidence = 0.95,
+  seed = 1,
 ): [number, number] | null {
   const finite = values.filter(Number.isFinite);
   if (finite.length === 0) return null;
+  const random = seededRandom(seed);
   const medians: number[] = [];
   for (let i = 0; i < iterations; i += 1) {
     const sample: number[] = [];
     for (let j = 0; j < finite.length; j += 1) {
-      sample.push(finite[Math.floor(Math.random() * finite.length)] ?? finite[0]!);
+      sample.push(finite[Math.floor(random() * finite.length)] ?? finite[0]!);
     }
     const median = percentile(sample, 0.5);
     if (median !== null) medians.push(median);
@@ -57,7 +59,7 @@ export function bootstrapMedianCi(
   return lo === null || hi === null ? null : [lo, hi];
 }
 
-export function summarizeDistribution(values: readonly number[]): DistributionSummary {
+export function summarizeDistribution(values: readonly number[], seed = 1): DistributionSummary {
   const finite = values.filter(Number.isFinite);
   return {
     count: finite.length,
@@ -65,13 +67,14 @@ export function summarizeDistribution(values: readonly number[]): DistributionSu
     p95: percentile(finite, 0.95),
     mean: mean(finite),
     sd: standardDeviation(finite),
-    medianCi95: bootstrapMedianCi(finite),
+    medianCi95: bootstrapMedianCi(finite, 1000, 0.95, seed),
   };
 }
 
 export function pairwiseMedianDifference(
   a: readonly number[],
   b: readonly number[],
+  seed = 1,
 ): { medianDiff: number | null; ci95: [number, number] | null; significant: boolean } {
   const finiteA = a.filter(Number.isFinite);
   const finiteB = b.filter(Number.isFinite);
@@ -83,9 +86,10 @@ export function pairwiseMedianDifference(
 
   const diffs: number[] = [];
   const iterations = 1000;
+  const random = seededRandom(seed);
   for (let i = 0; i < iterations; i += 1) {
-    const sampleA = resample(finiteA);
-    const sampleB = resample(finiteB);
+    const sampleA = resample(finiteA, random);
+    const sampleB = resample(finiteB, random);
     const diff = (percentile(sampleB, 0.5) ?? 0) - (percentile(sampleA, 0.5) ?? 0);
     diffs.push(diff);
   }
@@ -98,6 +102,22 @@ export function pairwiseMedianDifference(
   };
 }
 
-function resample(values: readonly number[]): number[] {
-  return values.map(() => values[Math.floor(Math.random() * values.length)] ?? values[0]!);
+function resample(values: readonly number[], random: () => number): number[] {
+  return values.map(() => values[Math.floor(random() * values.length)] ?? values[0]!);
+}
+
+export function hashSeed(input: string, baseSeed = 1): number {
+  let hash = baseSeed >>> 0;
+  for (let i = 0; i < input.length; i += 1) {
+    hash = Math.imul(hash ^ input.charCodeAt(i), 16777619) >>> 0;
+  }
+  return hash || 1;
+}
+
+function seededRandom(seed: number): () => number {
+  let state = seed >>> 0 || 1;
+  return () => {
+    state = (Math.imul(1664525, state) + 1013904223) >>> 0;
+    return state / 0x100000000;
+  };
 }

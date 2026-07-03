@@ -22,6 +22,7 @@ import type { MetricEvent } from '../voice/metrics.js';
 export interface RealtimeSessionOpts {
   agent: AgentDef;
   toolContext: ToolContext;
+  vadSilenceMs?: number;
   onAudioOut: (pcm16: Buffer) => void;
   onTranscriptDelta?: (role: 'user' | 'agent', text: string) => void;
   onToolCalled?: (name: string, args: unknown) => void;
@@ -69,7 +70,10 @@ export class RealtimeSession {
         voice: this.opts.agent.voice,
         input_audio_format: 'pcm16',
         output_audio_format: 'pcm16',
-        turn_detection: { type: 'server_vad' },
+        turn_detection: {
+          type: 'server_vad',
+          ...(this.opts.vadSilenceMs ? { silence_duration_ms: this.opts.vadSilenceMs } : {}),
+        },
         tools,
       },
     });

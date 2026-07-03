@@ -3,12 +3,13 @@ import path from 'node:path';
 import { prisma } from '../db/client.js';
 import { buildOrchestrator } from '../agents/orchestrator.js';
 import { listPlaybookKinds } from '../playbooks/index.js';
-import { MetricsCollector, deriveTurnMetrics, type MetricEvent } from './metrics.js';
+import { deriveTurnMetrics, type MetricEvent } from './metrics.js';
 import { CascadedVoiceBrain } from './CascadedVoiceBrain.js';
 import { RealtimeVoiceBrain } from './RealtimeVoiceBrain.js';
 import { getLlmProvider, getSttProvider, getTtsProvider } from './providers/registry.js';
 import { fixturePath, loadScenario } from './scenarios.js';
 import type { ArmConfig, ExperimentManifest, RunPaths, VoiceBrain } from './types.js';
+import { decodeWavToPcm16Mono24k, encodePcm16MonoWav } from './wav.js';
 
 export interface ReplayOptions {
   fixturesRoot: string;
@@ -29,13 +30,17 @@ export async function createRunPaths(runsRoot: string, runId: string): Promise<R
 }
 
 export async function runReplay(options: ReplayOptions): Promise<{ runId: string; paths: RunPaths }> {
+  await validateReplayFixtures(options);
   const run = options.runId
     ? await prisma.experimentRun.update({
         where: { id: options.runId },
         data: {
           name: options.manifest.name,
           mode: options.manifest.mode,
+          status: 'RUNNING',
           manifest: JSON.stringify(options.manifest, null, 2),
+          error: null,
+          startedAt: new Date(),
           completedAt: null,
         },
       })
@@ -43,49 +48,58 @@ export async function runReplay(options: ReplayOptions): Promise<{ runId: string
         data: {
           name: options.manifest.name,
           mode: options.manifest.mode,
+          status: 'RUNNING',
           manifest: JSON.stringify(options.manifest, null, 2),
+          startedAt: new Date(),
         },
       });
   const paths = await createRunPaths(options.runsRoot, run.id);
+  await prisma.experimentTurnMetric.deleteMany({ where: { runId: run.id } });
 
   for (const cell of options.manifest.matrix) {
     const arm = options.manifest.arms.find((candidate) => candidate.id === cell.arm);
-    if (!arm) continue;
-    if (arm.architecture === 'browser-webrtc' || arm.architecture === 'vendor-e2e') continue;
+    if (!arm) throw new Error(`Matrix references unknown arm: ${cell.arm}`);
+    if (arm.architecture === 'browser-webrtc' || arm.architecture === 'vendor-e2e') {
+      console.warn(`[experiment] skipping unsupported replay arm ${arm.id} (${arm.architecture})`);
+      continue;
+    }
 
     const scenario = await loadScenario(options.fixturesRoot, cell.scenario);
     const turns = scenario.turns ?? [];
     for (let turnIndex = 0; turnIndex < turns.length; turnIndex += 1) {
       const turn = turns[turnIndex];
-      if (!turn) continue;
+      if (!turn) throw new Error(`Missing turn ${turnIndex} in scenario ${scenario.name}`);
       const audioPath = fixturePath(options.fixturesRoot, scenario.name, turn.file);
-      if (!(await exists(audioPath))) continue;
-      const audio = await readFile(audioPath);
+      const audio = decodeWavToPcm16Mono24k(await readFile(audioPath));
 
       for (let sampleIndex = 0; sampleIndex < options.manifest.sampleSize + 1; sampleIndex += 1) {
         const collected: MetricEvent[] = [];
         const outChunks: Buffer[] = [];
-        const collector = new MetricsCollector();
         const brain = buildBrain(arm, {
           onMetric: (ev) => collected.push(ev),
           onAudioOut: (chunk) => outChunks.push(chunk),
           onTranscriptDelta: () => {},
         });
         await brain.connect();
-        brain.pushAudio(audio);
-        brain.commitAudio?.();
-        await waitForAudio(outChunks);
-        brain.close();
+        try {
+          brain.pushAudio(audio);
+          await Promise.resolve(brain.commitAudio?.());
+          await waitForOutputSettle(outChunks);
+        } finally {
+          brain.close();
+        }
 
         if (sampleIndex === 0) continue;
 
-        const events = collected.length > 0 ? collected : collector.all();
+        const events = collected;
         const metrics = deriveTurnMetrics(events);
         const agentAudioPath = path.join(
           paths.rootDir,
-          `${scenario.name}_${arm.id}_turn_${turnIndex}_sample_${sampleIndex}.pcm`,
+          `${scenario.name}_${arm.id}_turn_${turnIndex}_sample_${sampleIndex}.wav`,
         );
-        if (outChunks.length > 0) await writeFile(agentAudioPath, Buffer.concat(outChunks));
+        if (outChunks.length > 0) {
+          await writeFile(agentAudioPath, encodePcm16MonoWav(Buffer.concat(outChunks)));
+        }
 
         const row = {
           runId: run.id,
@@ -118,7 +132,7 @@ export async function runReplay(options: ReplayOptions): Promise<{ runId: string
 
   await prisma.experimentRun.update({
     where: { id: run.id },
-    data: { completedAt: new Date() },
+    data: { status: 'COMPLETED', completedAt: new Date() },
   });
   return { runId: run.id, paths };
 }
@@ -131,7 +145,11 @@ function buildBrain(
     onTranscriptDelta(role: 'user' | 'agent', text: string): void;
   },
 ): VoiceBrain {
-  const agent = buildOrchestrator({ userName: 'Experiment User', availableTaskKinds: listPlaybookKinds() });
+  const baseAgent = buildOrchestrator({ userName: 'Experiment User', availableTaskKinds: listPlaybookKinds() });
+  const agent = {
+    ...baseAgent,
+    voice: arm.voice ?? baseAgent.voice,
+  };
   if (arm.architecture === 'cascaded') {
     if (!arm.stt || !arm.llm || !arm.tts) throw new Error(`Cascaded arm missing providers: ${arm.id}`);
     return new CascadedVoiceBrain({
@@ -144,9 +162,34 @@ function buildBrain(
   }
   return new RealtimeVoiceBrain({
     agent,
+    vadSilenceMs: arm.vadSilenceMs,
     toolContext: { userId: 'experiment' },
     callbacks,
   });
+}
+
+async function validateReplayFixtures(options: ReplayOptions): Promise<void> {
+  const missing: string[] = [];
+  for (const scenarioName of options.manifest.scenarios) {
+    const scenario = await loadScenario(options.fixturesRoot, scenarioName);
+    const turns = scenario.turns ?? [];
+    if (turns.length === 0) {
+      throw new Error(`Replay scenario ${scenario.name} has no turns.`);
+    }
+    for (const turn of turns) {
+      const audioPath = fixturePath(options.fixturesRoot, scenario.name, turn.file);
+      if (!(await exists(audioPath))) missing.push(audioPath);
+    }
+  }
+  if (missing.length > 0) {
+    throw new Error(
+      [
+        'Replay fixture audio is missing.',
+        ...missing.map((file) => `- ${file}`),
+        'Run npm run fixtures:generate -w apps/server, or add real fixture WAV files.',
+      ].join('\n'),
+    );
+  }
 }
 
 async function exists(filePath: string): Promise<boolean> {
@@ -158,9 +201,20 @@ async function exists(filePath: string): Promise<boolean> {
   }
 }
 
-async function waitForAudio(chunks: readonly Buffer[], timeoutMs = 20_000): Promise<void> {
+async function waitForOutputSettle(
+  chunks: readonly Buffer[],
+  timeoutMs = 20_000,
+  quietMs = 750,
+): Promise<void> {
   const started = Date.now();
-  while (chunks.length === 0 && Date.now() - started < timeoutMs) {
+  let lastCount = chunks.length;
+  let lastChangedAt = Date.now();
+  while (Date.now() - started < timeoutMs) {
     await new Promise((resolve) => setTimeout(resolve, 100));
+    if (chunks.length !== lastCount) {
+      lastCount = chunks.length;
+      lastChangedAt = Date.now();
+    }
+    if (chunks.length > 0 && Date.now() - lastChangedAt >= quietMs) return;
   }
 }

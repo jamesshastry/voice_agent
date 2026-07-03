@@ -1,6 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
+import { Banner } from '@astryxdesign/core/Banner';
+import { Button } from '@astryxdesign/core/Button';
+import { FormLayout } from '@astryxdesign/core/FormLayout';
+import { Grid } from '@astryxdesign/core/Grid';
+import { Section } from '@astryxdesign/core/Section';
+import { Selector } from '@astryxdesign/core/Selector';
+import { HStack, VStack } from '@astryxdesign/core/Stack';
+import { Text } from '@astryxdesign/core/Text';
+import { TextArea } from '@astryxdesign/core/TextArea';
+import { TextInput } from '@astryxdesign/core/TextInput';
 import { useNavigate } from 'react-router-dom';
 import { api, type Target } from '../api/client.js';
+import { ErrorBanner, LinkButton, PageHeader, Stat, StatGrid } from '../components/ui.js';
 
 type Kind = 'group_coordination' | 'doctor_appointment';
 
@@ -176,18 +187,31 @@ export function NewTaskPage(): JSX.Element {
   };
 
   return (
-    <div>
-      <h2>New task</h2>
+    <VStack gap={5}>
+      <PageHeader
+        title="New task"
+        description="Create an outreach task manually or let voice pre-fill the draft for review."
+      />
 
-      <div className="card">
-        <div className="field">
-          <label>Task kind</label>
-          <select value={kind} onChange={(e) => setKind(e.target.value as Kind)}>
-            <option value="group_coordination">Group coordination</option>
-            <option value="doctor_appointment">Doctor appointment</option>
-          </select>
-        </div>
-      </div>
+      <StatGrid>
+        <Stat label="People available" value={people.length} />
+        <Stat label="Businesses available" value={businesses.length} />
+        <Stat label="Voice pre-fill" value={voiceStatus} />
+      </StatGrid>
+
+      <Section padding={4}>
+        <FormLayout>
+          <Selector
+            label="Task kind"
+            value={kind}
+            onChange={(value) => setKind(value as Kind)}
+            options={[
+              { value: 'group_coordination', label: 'Group coordination' },
+              { value: 'doctor_appointment', label: 'Doctor appointment' },
+            ]}
+          />
+        </FormLayout>
+      </Section>
 
       {kind === 'group_coordination' ? (
         <GroupCoordinationForm
@@ -221,35 +245,32 @@ export function NewTaskPage(): JSX.Element {
         />
       )}
 
-      {error && <div className="card" style={{ color: 'var(--error)' }}>{error}</div>}
+      <ErrorBanner title="Task was not created" error={error} />
 
-      <div className="toolbar">
-        <button onClick={() => void submit()} disabled={submitting}>
-          {submitting ? 'Creating…' : 'Start task'}
-        </button>
-      </div>
+      <HStack gap={2}>
+        <Button label="Start task" variant="primary" isLoading={submitting} clickAction={submit} />
+        <LinkButton to="/" label="Back to tasks" />
+      </HStack>
 
-      <div className="card" style={{ marginTop: '2rem' }}>
-        <h3>Voice pre-fill</h3>
-        <div className="row-meta">
-          Talk to the orchestrator agent. When it has enough information, it will fill this form for review.
-        </div>
-        <div className="toolbar">
+      <Section padding={4}>
+        <VStack gap={3}>
+          <Text type="large">Voice pre-fill</Text>
+          <Text type="supporting">
+            Talk to the orchestrator agent. When it has enough information, it fills this form for you to review before starting the task.
+          </Text>
+          <HStack gap={2} align="center" wrap="wrap">
           {voiceStatus === 'idle' ? (
-            <button className="secondary" onClick={() => void startVoicePrefill()}>
-              Start voice
-            </button>
+            <Button label="Start voice" variant="secondary" icon="microphone" clickAction={startVoicePrefill} />
           ) : (
-            <button className="secondary" onClick={stopVoicePrefill}>
-              Stop voice
-            </button>
+            <Button label="Stop voice" variant="secondary" icon="stop" onClick={stopVoicePrefill} />
           )}
-          <span className="row-meta">Status: {voiceStatus}</span>
-        </div>
-        {voiceError && <div className="row-meta" style={{ color: 'var(--error)' }}>{voiceError}</div>}
-        <audio ref={remoteAudioRef} autoPlay />
-      </div>
-    </div>
+            <Text type="supporting">Status: {voiceStatus}</Text>
+          </HStack>
+          {voiceError && <Banner status="error" title="Voice pre-fill stopped" description={voiceError} />}
+          <audio ref={remoteAudioRef} autoPlay />
+        </VStack>
+      </Section>
+    </VStack>
   );
 }
 
@@ -380,54 +401,63 @@ function GroupCoordinationForm(p: GroupProps): JSX.Element {
     p.setParticipants(p.participants.map((pp, j) => (j === i ? { ...pp, ...patch } : pp)));
 
   return (
-    <div className="card">
-      <h3>Event details</h3>
-      <div className="field">
-        <label>Title</label>
-        <input value={p.title} onChange={(e) => p.setTitle(e.target.value)} placeholder="Tahoe weekend trip" />
-      </div>
-      <div className="field">
-        <label>Context (event description, dates, who, etc.)</label>
-        <textarea
+    <Section padding={4}>
+      <VStack gap={4}>
+        <Text type="large">Event details</Text>
+        <FormLayout>
+          <TextInput
+            label="Title"
+            value={p.title}
+            onChange={p.setTitle}
+            placeholder="Tahoe weekend trip"
+            isRequired
+          />
+          <TextArea
+            label="Context"
+            description="Include event description, dates, who is involved, and any constraints."
           value={p.context}
-          onChange={(e) => p.setContext(e.target.value)}
+            onChange={p.setContext}
           placeholder="Looking for a weekend in June for a 3-day Tahoe trip with Sarah, Mike, and Alex."
           rows={4}
+            isRequired
         />
-      </div>
+        </FormLayout>
 
-      <h3>Participants & per-person ask</h3>
+        <Text type="large">Participants and per-person ask</Text>
       {p.participants.length === 0 && (
-        <div className="row-meta" style={{ marginBottom: '1rem' }}>
-          No participants yet. Add at least one.
-        </div>
+          <Banner status="warning" title="Add at least one participant" description="Group coordination tasks need at least one person and one ask." />
       )}
       {p.participants.map((row, i) => (
-        <div key={i} className="field" style={{ display: 'grid', gridTemplateColumns: '1fr 2fr auto', gap: '0.5rem' }}>
-          <select value={row.targetId} onChange={(e) => updateRow(i, { targetId: e.target.value })}>
-            {p.people.map((person) => (
-              <option key={person.id} value={person.id}>
-                {person.name}
-              </option>
-            ))}
-          </select>
-          <input
+          <Grid key={`${row.targetId}-${i}`} columns={{ minWidth: 220, repeat: 'fit' }} gap={3} align="end">
+            <Selector
+              label={`Participant ${i + 1}`}
+              value={row.targetId}
+              onChange={(value) => updateRow(i, { targetId: value })}
+              options={p.people.map((person) => ({ value: person.id, label: person.name }))}
+              placeholder="Choose a person"
+              isRequired
+            />
+            <TextInput
+              label="Ask"
             value={row.ask}
-            onChange={(e) => updateRow(i, { ask: e.target.value })}
+              onChange={(value) => updateRow(i, { ask: value })}
             placeholder="What to ask this person"
+              isRequired
           />
-          <button className="secondary" onClick={() => removeRow(i)}>×</button>
-        </div>
+            <Button label="Remove" variant="secondary" onClick={() => removeRow(i)} />
+          </Grid>
       ))}
-      <button className="secondary" onClick={addRow} disabled={p.people.length === 0}>
-        + Add participant
-      </button>
+        <Button label="Add participant" variant="secondary" onClick={addRow} isDisabled={p.people.length === 0} />
       {p.people.length === 0 && (
-        <div className="row-meta" style={{ marginTop: '0.5rem' }}>
-          You have no people yet — add some on the People page first.
-        </div>
+          <Banner
+            status="warning"
+            title="No people available"
+            description="Add contacts on the People page before creating a group coordination task."
+            endContent={<LinkButton to="/people" label="Open people" />}
+          />
       )}
-    </div>
+      </VStack>
+    </Section>
   );
 }
 
@@ -453,71 +483,77 @@ interface DoctorProps {
 
 function DoctorAppointmentForm(p: DoctorProps): JSX.Element {
   return (
-    <div className="card">
-      <div className="field">
-        <label>Office</label>
-        <select value={p.businessId} onChange={(e) => p.setBusinessId(e.target.value)}>
-          <option value="">— pick a business —</option>
-          {p.businesses.map((b) => (
-            <option key={b.id} value={b.id}>{b.name} — {b.phoneE164}</option>
-          ))}
-        </select>
+    <Section padding={4}>
+      <VStack gap={4}>
+        <FormLayout>
+          <Selector
+            label="Office"
+            value={p.businessId}
+            onChange={p.setBusinessId}
+            options={p.businesses.map((b) => ({ value: b.id, label: `${b.name} — ${b.phoneE164}` }))}
+            placeholder="Pick a business"
+            hasSearch
+            isRequired
+          />
         {p.businesses.length === 0 && (
-          <div className="row-meta" style={{ marginTop: '0.5rem' }}>
-            No businesses yet — add one on the Businesses page first.
-          </div>
+            <Banner
+              status="warning"
+              title="No businesses available"
+              description="Add a business before creating an appointment task."
+              endContent={<LinkButton to="/businesses" label="Open businesses" />}
+            />
         )}
-      </div>
-      <div className="field">
-        <label>Title (optional)</label>
-        <input value={p.title} onChange={(e) => p.setTitle(e.target.value)} />
-      </div>
-      <div className="field">
-        <label>Reason for visit</label>
-        <input
+          <TextInput label="Title" value={p.title} onChange={p.setTitle} isOptional />
+          <TextInput
+            label="Reason for visit"
           value={p.reason}
-          onChange={(e) => p.setReason(e.target.value)}
+            onChange={p.setReason}
           placeholder="Annual physical / sore throat / follow-up"
+            isRequired
         />
-      </div>
-      <div className="field" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
-        <div>
-          <label>Window start (YYYY-MM-DD)</label>
-          <input value={p.windowStart} onChange={(e) => p.setWindowStart(e.target.value)} placeholder="2026-05-12" />
-        </div>
-        <div>
-          <label>Window end (YYYY-MM-DD)</label>
-          <input value={p.windowEnd} onChange={(e) => p.setWindowEnd(e.target.value)} placeholder="2026-05-26" />
-        </div>
-      </div>
-      <div className="field" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
-        <div>
-          <label>Time of day</label>
-          <select
-            value={p.timeOfDay}
-            onChange={(e) => p.setTimeOfDay(e.target.value as 'morning' | 'afternoon' | 'either')}
-          >
-            <option value="either">Either</option>
-            <option value="morning">Morning</option>
-            <option value="afternoon">Afternoon</option>
-          </select>
-        </div>
-        <div>
-          <label>Urgency</label>
-          <select
-            value={p.urgency}
-            onChange={(e) => p.setUrgency(e.target.value as 'routine' | 'soon' | 'urgent')}
-          >
-            <option value="routine">Routine</option>
-            <option value="soon">Soon (within 1 week)</option>
-            <option value="urgent">Urgent (today/tomorrow)</option>
-          </select>
-        </div>
-      </div>
-      <div className="field">
-        <label>Preferred provider (optional)</label>
-        <input value={p.providerPref} onChange={(e) => p.setProviderPref(e.target.value)} />
-      </div>
-    </div>
+          <Grid columns={{ minWidth: 220, repeat: 'fit' }} gap={3}>
+            <TextInput
+              label="Window start"
+              description="YYYY-MM-DD"
+              value={p.windowStart}
+              onChange={p.setWindowStart}
+              placeholder="2026-05-12"
+              isRequired
+            />
+            <TextInput
+              label="Window end"
+              description="YYYY-MM-DD"
+              value={p.windowEnd}
+              onChange={p.setWindowEnd}
+              placeholder="2026-05-26"
+              isRequired
+            />
+          </Grid>
+          <Grid columns={{ minWidth: 220, repeat: 'fit' }} gap={3}>
+            <Selector
+              label="Time of day"
+              value={p.timeOfDay}
+              onChange={(value) => p.setTimeOfDay(value as 'morning' | 'afternoon' | 'either')}
+              options={[
+                { value: 'either', label: 'Either' },
+                { value: 'morning', label: 'Morning' },
+                { value: 'afternoon', label: 'Afternoon' },
+              ]}
+            />
+            <Selector
+              label="Urgency"
+              value={p.urgency}
+              onChange={(value) => p.setUrgency(value as 'routine' | 'soon' | 'urgent')}
+              options={[
+                { value: 'routine', label: 'Routine' },
+                { value: 'soon', label: 'Soon, within 1 week' },
+                { value: 'urgent', label: 'Urgent, today or tomorrow' },
+              ]}
+            />
+          </Grid>
+          <TextInput label="Preferred provider" value={p.providerPref} onChange={p.setProviderPref} isOptional />
+        </FormLayout>
+      </VStack>
+    </Section>
   );
 }

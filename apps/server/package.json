@@ -13,7 +13,8 @@
     "db:migrate": "prisma migrate dev",
     "db:reset": "prisma migrate reset --force",
     "db:seed": "tsx src/seed.ts",
-    "experiment:replay": "tsx src/voice/runMatrix.ts"
+    "experiment:replay": "tsx src/voice/runMatrix.ts",
+    "fixtures:generate": "tsx src/voice/generateFixtures.ts"
   },
   "dependencies": {
     "@fastify/cors": "^10.0.1",

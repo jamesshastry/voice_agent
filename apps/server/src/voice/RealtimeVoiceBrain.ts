@@ -8,6 +8,7 @@ export class RealtimeVoiceBrain implements VoiceBrain {
 
   constructor(opts: {
     agent: AgentDef;
+    vadSilenceMs?: number;
     toolContext: ToolContext;
     callbacks: VoiceBrainCallbacks;
   }) {
@@ -19,6 +20,7 @@ export class RealtimeVoiceBrain implements VoiceBrain {
       onToolCalled: opts.callbacks.onToolCalled,
       onMetric: opts.callbacks.onMetric,
       onEnded: opts.callbacks.onEnded,
+      vadSilenceMs: opts.vadSilenceMs,
     });
   }
 

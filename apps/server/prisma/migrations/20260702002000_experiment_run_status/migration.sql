@@ -1,0 +1,6 @@
+ALTER TABLE "ExperimentRun" ADD COLUMN "status" TEXT NOT NULL DEFAULT 'PENDING';
+ALTER TABLE "ExperimentRun" ADD COLUMN "error" TEXT;
+ALTER TABLE "ExperimentRun" ADD COLUMN "startedAt" TIMESTAMP(3);
+
+UPDATE "ExperimentRun"
+SET "status" = CASE WHEN "completedAt" IS NULL THEN 'PENDING' ELSE 'COMPLETED' END;

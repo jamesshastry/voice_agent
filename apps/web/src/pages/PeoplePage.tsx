@@ -1,16 +1,28 @@
 import { useEffect, useState } from 'react';
+import { Button } from '@astryxdesign/core/Button';
+import { FormLayout } from '@astryxdesign/core/FormLayout';
+import { Section } from '@astryxdesign/core/Section';
+import { HStack, StackItem, VStack } from '@astryxdesign/core/Stack';
+import { Text } from '@astryxdesign/core/Text';
+import { TextArea } from '@astryxdesign/core/TextArea';
+import { TextInput } from '@astryxdesign/core/TextInput';
 import { api, type Target } from '../api/client.js';
+import { ConfirmDeleteButton, EmptyPanel, ErrorBanner, PageHeader, Stat, StatGrid } from '../components/ui.js';
 
 export function PeoplePage(): JSX.Element {
   const [targets, setTargets] = useState<Target[]>([]);
   const [editing, setEditing] = useState<Partial<Target> | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
 
   const load = async (): Promise<void> => {
     try {
+      setError(null);
       setTargets(await api.listTargets('person'));
     } catch (e) {
       setError(String(e));
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -42,80 +54,99 @@ export function PeoplePage(): JSX.Element {
   };
 
   const remove = async (id: string): Promise<void> => {
-    if (!confirm('Delete this contact?')) return;
     await api.deleteTarget(id);
     await load();
   };
 
   return (
-    <div>
-      <div className="toolbar">
-        <h2>People</h2>
-        <span className="spacer" />
-        <button
+    <VStack gap={5}>
+      <PageHeader
+        title="People"
+        description="Contacts the agent can call or text for coordination tasks."
+        actions={
+          <Button
+            label="Add person"
+            variant="primary"
           onClick={() => setEditing({ kind: 'person', name: '', phoneE164: '+1', email: '' })}
-        >
-          + Add person
-        </button>
-      </div>
+          />
+        }
+      />
 
-      {error && <div className="card" style={{ color: 'var(--error)' }}>{error}</div>}
+      <StatGrid>
+        <Stat label="People" value={targets.length} />
+        <Stat label="With email" value={targets.filter((target) => target.email).length} />
+      </StatGrid>
 
-      <div className="card">
-        {targets.length === 0 && <div className="row-meta">No people yet. Add one to get started.</div>}
+      <ErrorBanner error={error} />
+
+      <Section padding={4}>
+        {loading && <Text type="supporting">Loading people...</Text>}
+        {!loading && targets.length === 0 && (
+          <EmptyPanel
+            title="No people yet"
+            description="Add contacts so group coordination tasks have people to call or text."
+            actions={<Button label="Add person" variant="primary" onClick={() => setEditing({ kind: 'person', name: '', phoneE164: '+1', email: '' })} />}
+          />
+        )}
         {targets.map((t) => (
-          <div className="list-row" key={t.id}>
-            <div>
-              <div>{t.name}</div>
-              <div className="row-meta">
+          <HStack key={t.id} className="row-surface" gap={4} align="center">
+            <StackItem size="fill">
+              <VStack gap={1}>
+                <Text weight="semibold">{t.name}</Text>
+                <Text type="supporting">
                 {t.phoneE164}
                 {t.email ? ` · ${t.email}` : ''}
                 {t.notes ? ` · ${t.notes}` : ''}
-              </div>
-            </div>
-            <div>
-              <button className="secondary" onClick={() => setEditing(t)}>Edit</button>{' '}
-              <button className="danger" onClick={() => void remove(t.id)}>Delete</button>
-            </div>
-          </div>
+                </Text>
+              </VStack>
+            </StackItem>
+            <HStack gap={2}>
+              <Button label="Edit" variant="secondary" onClick={() => setEditing(t)} />
+              <ConfirmDeleteButton
+                label="Delete"
+                confirmation={`Delete ${t.name}? This removes the contact from future task setup.`}
+                onConfirm={() => remove(t.id)}
+              />
+            </HStack>
+          </HStack>
         ))}
-      </div>
+      </Section>
 
       {editing && (
-        <div className="card">
-          <h3>{editing.id ? 'Edit person' : 'New person'}</h3>
-          <div className="field">
-            <label>Name</label>
-            <input
-              value={editing.name ?? ''}
-              onChange={(e) => setEditing({ ...editing, name: e.target.value })}
-            />
-          </div>
-          <div className="field">
-            <label>Phone (E.164, e.g. +15551234567)</label>
-            <input
-              value={editing.phoneE164 ?? ''}
-              onChange={(e) => setEditing({ ...editing, phoneE164: e.target.value })}
-            />
-          </div>
-          <div className="field">
-            <label>Email (optional)</label>
-            <input
-              value={editing.email ?? ''}
-              onChange={(e) => setEditing({ ...editing, email: e.target.value })}
-            />
-          </div>
-          <div className="field">
-            <label>Notes (optional)</label>
-            <textarea
-              value={editing.notes ?? ''}
-              onChange={(e) => setEditing({ ...editing, notes: e.target.value })}
-            />
-          </div>
-          <button onClick={() => void save()}>Save</button>{' '}
-          <button className="secondary" onClick={() => setEditing(null)}>Cancel</button>
-        </div>
+        <Section padding={4}>
+          <VStack gap={4}>
+            <Text type="large">{editing.id ? 'Edit person' : 'New person'}</Text>
+            <FormLayout>
+              <TextInput label="Name" value={editing.name ?? ''} onChange={(value) => setEditing({ ...editing, name: value })} isRequired />
+              <TextInput
+                label="Phone"
+                description="Use E.164 format, for example +15551234567."
+                value={editing.phoneE164 ?? ''}
+                onChange={(value) => setEditing({ ...editing, phoneE164: value })}
+                isRequired
+              />
+              <TextInput
+                label="Email"
+                type="email"
+                value={editing.email ?? ''}
+                onChange={(value) => setEditing({ ...editing, email: value })}
+                isOptional
+              />
+              <TextArea
+                label="Notes"
+                value={editing.notes ?? ''}
+                onChange={(value) => setEditing({ ...editing, notes: value })}
+                isOptional
+                rows={3}
+              />
+            </FormLayout>
+            <HStack gap={2}>
+              <Button label="Save person" variant="primary" clickAction={save} />
+              <Button label="Cancel" variant="secondary" onClick={() => setEditing(null)} />
+            </HStack>
+          </VStack>
+        </Section>
       )}
-    </div>
+    </VStack>
   );
 }

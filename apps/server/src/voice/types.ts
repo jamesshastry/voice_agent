@@ -6,7 +6,7 @@ export type VoiceRole = 'user' | 'agent';
 export interface VoiceBrain {
   connect(): Promise<void>;
   pushAudio(pcm16: Buffer): void;
-  commitAudio?(): void;
+  commitAudio?(): void | Promise<void>;
   cancel(): void;
   close(): void;
 }
@@ -66,6 +66,7 @@ export interface ExperimentManifest {
   name: string;
   mode: 'replay' | 'simulated-user' | 'live';
   sampleSize: number;
+  statsSeed?: number;
   arms: ArmConfig[];
   scenarios: string[];
   matrix: Array<{ arm: string; scenario: string }>;

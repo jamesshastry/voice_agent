@@ -15,10 +15,11 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     let body: unknown;
+    const text = await res.text();
     try {
-      body = await res.json();
+      body = JSON.parse(text);
     } catch {
-      body = await res.text();
+      body = text;
     }
     throw new ApiError(res.status, body);
   }
@@ -28,8 +29,16 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 
 export class ApiError extends Error {
   constructor(public status: number, public body: unknown) {
-    super(`API ${status}`);
+    super(formatApiError(status, body));
   }
+}
+
+function formatApiError(status: number, body: unknown): string {
+  if (typeof body === 'string' && body.trim()) return `API ${status}: ${body.trim()}`;
+  if (body && typeof body === 'object' && 'error' in body) {
+    return `API ${status}: ${String((body as { error: unknown }).error)}`;
+  }
+  return `API ${status}`;
 }
 
 // ─── Types (kept loose; mirror server-side Prisma types) ─────────────────────
@@ -92,12 +101,15 @@ export interface ExperimentRun {
   id: string;
   name: string;
   mode: string;
+  status: 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED';
   manifest: string;
+  error: string | null;
   createdAt: string;
+  startedAt: string | null;
   completedAt: string | null;
   _count?: { turns: number; votes: number };
   turns?: ExperimentTurnMetric[];
-  votes?: unknown[];
+  votes?: ExperimentVote[];
 }
 
 export interface ExperimentTurnMetric {
@@ -108,8 +120,20 @@ export interface ExperimentTurnMetric {
   turnIndex: number;
   sampleIndex: number;
   path: string;
+  events: string;
   metrics: string;
   audioPath: string | null;
+}
+
+export interface ExperimentVote {
+  id: string;
+  runId: string;
+  scenario: string;
+  turnIndex: number;
+  armA: string;
+  armB: string;
+  winner: 'A' | 'B' | 'tie';
+  createdAt: string;
 }
 
 // ─── Endpoints ───────────────────────────────────────────────────────────────
@@ -160,6 +184,8 @@ export const api = {
       body: JSON.stringify(data),
     }),
   getExperimentRun: (id: string) => req<ExperimentRun>(`/api/experiments/runs/${id}`),
+  experimentClipUrl: (runId: string, turnId: string) =>
+    `${BASE}/api/experiments/runs/${encodeURIComponent(runId)}/turns/${encodeURIComponent(turnId)}/audio`,
   voteOnExperimentClip: (
     id: string,
     data: { scenario: string; turnIndex: number; armA: string; armB: string; winner: 'A' | 'B' | 'tie' },

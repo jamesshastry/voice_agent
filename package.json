@@ -13,7 +13,8 @@
     "db:generate": "npm run db:generate -w apps/server",
     "db:migrate": "npm run db:migrate -w apps/server",
     "db:seed": "npm run db:seed -w apps/server",
-    "experiment:replay": "npm run experiment:replay -w apps/server"
+    "experiment:replay": "npm run experiment:replay -w apps/server",
+    "fixtures:generate": "npm run fixtures:generate -w apps/server"
   },
   "devDependencies": {
     "@astryxdesign/cli": "^0.1.2",

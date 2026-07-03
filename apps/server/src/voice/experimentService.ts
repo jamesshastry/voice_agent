@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { prisma } from '../db/client.js';
 import { config } from '../config.js';
-import { DEFAULT_ANCHOR_SCENARIOS, DEFAULT_ARMS, defaultMatrix } from './arms.js';
+import { DEFAULT_ANCHOR_SCENARIOS, DEFAULT_ARMS } from './arms.js';
 import { runReplay } from './replay.js';
 import { generateReports } from './report.js';
 import type { ExperimentManifest } from './types.js';
@@ -22,17 +22,22 @@ export function buildReplayManifest(input: StartReplayExperimentInput = {}): Exp
   const selectedArms = DEFAULT_ARMS.filter((arm) => !input.arms || input.arms.includes(arm.id))
     .filter(isArmConfigured);
   const selectedScenarios = input.scenarios ?? [...DEFAULT_ANCHOR_SCENARIOS];
+  if (selectedArms.length === 0) {
+    throw new Error('No configured replay arms are available for the selected experiment.');
+  }
+  if (selectedScenarios.length === 0) {
+    throw new Error('At least one replay scenario is required.');
+  }
 
   return {
     name: input.name?.trim() || `voice-experiment-${new Date().toISOString()}`,
     mode: 'replay',
     sampleSize: input.sampleSize ?? 20,
+    statsSeed: Date.now(),
     arms: selectedArms,
     scenarios: selectedScenarios,
-    matrix: defaultMatrix().filter(
-      (cell) =>
-        selectedArms.some((arm) => arm.id === cell.arm) &&
-        selectedScenarios.includes(cell.scenario),
+    matrix: selectedArms.flatMap((arm) =>
+      selectedScenarios.map((scenario) => ({ arm: arm.id, scenario })),
     ),
   };
 }
@@ -45,6 +50,7 @@ export async function createReplayExperiment(
     data: {
       name: manifest.name,
       mode: manifest.mode,
+      status: 'PENDING',
       manifest: JSON.stringify(manifest, null, 2),
     },
   });
@@ -56,22 +62,34 @@ export async function executeReplayExperiment(
   manifest: ExperimentManifest,
 ): Promise<{ runId: string; rootDir: string; reportMarkdownPath: string; dashboardHtmlPath: string }> {
   const projectRoot = getProjectRoot();
-  const result = await runReplay({
-    runId,
-    fixturesRoot: path.join(projectRoot, 'fixtures'),
-    runsRoot: path.join(projectRoot, 'runs'),
-    manifest,
-  });
-  await generateReports(result.runId, {
-    markdownPath: result.paths.reportMarkdownPath,
-    htmlPath: result.paths.dashboardHtmlPath,
-  });
-  return {
-    runId: result.runId,
-    rootDir: result.paths.rootDir,
-    reportMarkdownPath: result.paths.reportMarkdownPath,
-    dashboardHtmlPath: result.paths.dashboardHtmlPath,
-  };
+  try {
+    const result = await runReplay({
+      runId,
+      fixturesRoot: path.join(projectRoot, 'fixtures'),
+      runsRoot: path.join(projectRoot, 'runs'),
+      manifest,
+    });
+    await generateReports(result.runId, {
+      markdownPath: result.paths.reportMarkdownPath,
+      htmlPath: result.paths.dashboardHtmlPath,
+    });
+    return {
+      runId: result.runId,
+      rootDir: result.paths.rootDir,
+      reportMarkdownPath: result.paths.reportMarkdownPath,
+      dashboardHtmlPath: result.paths.dashboardHtmlPath,
+    };
+  } catch (err) {
+    await prisma.experimentRun.update({
+      where: { id: runId },
+      data: {
+        status: 'FAILED',
+        error: err instanceof Error ? err.message : String(err),
+        completedAt: new Date(),
+      },
+    });
+    throw err;
+  }
 }
 
 export async function runReplayExperiment(
@@ -81,7 +99,8 @@ export async function runReplayExperiment(
   return executeReplayExperiment(started.runId, started.manifest);
 }
 
-function isArmConfigured(arm: { stt?: string; tts?: string }): boolean {
+function isArmConfigured(arm: { architecture?: string; stt?: string; tts?: string }): boolean {
+  if (arm.architecture === 'browser-webrtc' || arm.architecture === 'vendor-e2e') return false;
   if (arm.stt?.startsWith('deepgram') && !config.DEEPGRAM_API_KEY) return false;
   if (arm.tts?.startsWith('elevenlabs') && (!config.ELEVENLABS_API_KEY || !config.ELEVENLABS_VOICE_ID)) {
     return false;

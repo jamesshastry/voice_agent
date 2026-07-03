@@ -1,4 +1,9 @@
-import { NavLink, Route, Routes } from 'react-router-dom';
+import { AppShell } from '@astryxdesign/core/AppShell';
+import { Badge } from '@astryxdesign/core/Badge';
+import { LinkProvider } from '@astryxdesign/core/Link';
+import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav';
+import { type ComponentProps, type ForwardedRef, forwardRef } from 'react';
+import { NavLink, Route, Routes, useLocation, Link as RouterLink } from 'react-router-dom';
 import { PeoplePage } from './pages/PeoplePage.js';
 import { BusinessesPage } from './pages/BusinessesPage.js';
 import { ProfilePage } from './pages/ProfilePage.js';
@@ -7,21 +12,65 @@ import { TasksPage } from './pages/TasksPage.js';
 import { TaskDetailPage } from './pages/TaskDetailPage.js';
 import { ExperimentsPage } from './pages/ExperimentsPage.js';
 
+const RouterAnchor = forwardRef(function RouterAnchor(
+  { href, ...props }: ComponentProps<'a'>,
+  ref: ForwardedRef<HTMLAnchorElement>,
+) {
+  return <RouterLink ref={ref} to={href ?? '/'} {...props} />;
+});
+
 export function App(): JSX.Element {
+  const location = useLocation();
   return (
-    <div className="app">
-      <aside className="sidebar">
-        <h1>🎙️ Voice Agent</h1>
-        <nav>
-          <NavLink to="/" end>Tasks</NavLink>
-          <NavLink to="/new">New task</NavLink>
-          <NavLink to="/people">People</NavLink>
-          <NavLink to="/businesses">Businesses</NavLink>
-          <NavLink to="/experiments">Experiments</NavLink>
-          <NavLink to="/profile">My profile</NavLink>
-        </nav>
-      </aside>
-      <main className="content">
+    <LinkProvider component={RouterAnchor}>
+      <AppShell
+        height="auto"
+        variant="section"
+        contentPadding={6}
+        sideNav={
+          <SideNav
+            header={
+              <SideNavHeading
+                heading="Voice Agent"
+                superheading="Operator console"
+                subheading="Tasks and experiments"
+                headingHref="/"
+                headerEndContent={<Badge variant="info" label="Local" />}
+              />
+            }
+            collapsible
+          >
+            <SideNavSection title="Operate">
+              <SideNavItem label="Tasks" href="/" isSelected={location.pathname === '/'} icon="checkDouble" />
+              <SideNavItem label="New task" href="/new" isSelected={location.pathname === '/new'} icon="microphone" />
+            </SideNavSection>
+            <SideNavSection title="Experiment">
+              <SideNavItem
+                label="Experiments"
+                href="/experiments"
+                isSelected={location.pathname.startsWith('/experiments')}
+                icon="arrowsUpDown"
+              />
+            </SideNavSection>
+            <SideNavSection title="Directory">
+              <SideNavItem label="People" href="/people" isSelected={location.pathname === '/people'} icon="search" />
+              <SideNavItem
+                label="Businesses"
+                href="/businesses"
+                isSelected={location.pathname === '/businesses'}
+                icon="wrench"
+              />
+              <SideNavItem
+                label="My profile"
+                href="/profile"
+                isSelected={location.pathname === '/profile'}
+                icon="wrench"
+              />
+            </SideNavSection>
+          </SideNav>
+        }
+      >
+        <div className="page-frame">
         <Routes>
           <Route path="/" element={<TasksPage />} />
           <Route path="/new" element={<NewTaskPage />} />
@@ -31,7 +80,8 @@ export function App(): JSX.Element {
           <Route path="/experiments" element={<ExperimentsPage />} />
           <Route path="/profile" element={<ProfilePage />} />
         </Routes>
-      </main>
-    </div>
+        </div>
+      </AppShell>
+    </LinkProvider>
   );
 }
