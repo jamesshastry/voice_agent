@@ -4,22 +4,25 @@
 
 | Layer | v1 / first deploy | v2 (multi-user, scale) |
 |---|---|---|
-| Frontend (`apps/web`) | **Netlify** (free tier) | Same |
-| Backend (`apps/server`) | **Fly.io** (free tier, ~3 small VMs) | Fly.io (paid, scale up) |
+| Frontend (`apps/web`) | **Vercel** (static Vite deployment) | Same |
+| Backend (`apps/server`) | **Fly.io** (single always-on Machine) | Fly.io (paid, scale up) |
 | Database | **Neon Postgres** (free tier) | Neon Postgres (paid tier when needed) |
-| Secrets | Netlify env vars + `flyctl secrets set` | Same |
-| CI/CD | GitHub → Netlify (auto on push) + GitHub Actions → `flyctl deploy` | Same |
+| Secrets | Vercel env vars + `flyctl secrets set` | Same |
+| CI/CD | GitHub → Vercel (auto on push) + GitHub Actions → `flyctl deploy` | Same |
 | Observability | Fly logs | + Sentry, Better Stack, structured logging |
-| Estimated infra cost | **$0/month** (within free tiers) | ~$10-30/month |
+| Estimated infra cost | Vercel and Neon can start free; Fly usage is billed | ~$10-30/month, depending on usage |
 
-(Twilio + OpenAI are the only metered costs and are independent of host.)
+(Twilio and OpenAI usage will usually dominate cost, with Fly infrastructure
+billed separately.)
 
 ## Why this split
 
-### Why NOT Netlify alone
+### Why Vercel for the frontend, but not the backend
 
-Netlify is built for static sites + short-lived serverless functions
-(execution caps at 10s on the free tier, 26s on Pro). The backend needs:
+Vercel is an excellent fit for the static React/Vite frontend: it provides a
+global CDN, Git-based deployments, preview URLs, and atomic rollbacks. The
+backend, however, is a continuously running service rather than a collection
+of short-lived request handlers. It needs:
 
 - Long-lived **WebSocket connections** to Twilio Media Streams (the
   audio bridge stays open for the duration of every phone call —
@@ -27,12 +30,13 @@ Netlify is built for static sites + short-lived serverless functions
 - Long-lived WebSocket connections to OpenAI Realtime (same reason)
 - Continuously-running workers (`TaskWorker`, `ScheduleQueue` with
   `setTimeout`-based retries)
-- Stable HTTPS endpoints for Twilio webhooks (Netlify functions are
-  fine for this part, but the WebSockets aren't)
-- Persistent database (Netlify has no DB; everything is ephemeral)
+- Stable HTTPS endpoints for Twilio webhooks
+- A persistent Postgres database outside the application process
 
-Cloudflare Workers / Vercel serverless face the same fundamental
-mismatch.
+Vercel Functions can handle ordinary HTTP endpoints, but they are not the
+right runtime for this service's inbound WebSocket server, process-local
+workers, timers, and in-memory event bus. Deploy only `apps/web` to Vercel;
+deploy `apps/server` to Fly.io.
 
 ### Why Fly.io for the backend
 
@@ -42,22 +46,22 @@ mismatch.
 - **No app-local database state** — Fly runs the long-lived Node process and
   connects to Neon over `DATABASE_URL`, so deploys and restarts do not risk a
   local SQLite file.
-- **Always-on** — Render's free tier sleeps after 15 min of inactivity,
-  which kills the `TaskWorker` and breaks any Realtime session
-  mid-call. Fly's free tier doesn't sleep.
-- **Generous free tier** — 3 small shared-cpu-1x VMs (256MB RAM each)
-  + 3GB persistent volume + 160GB outbound transfer per month.
-  Enough for v1.
+- **Always-on process.** A Fly Machine can remain available for workers and
+  incoming calls. Configure at least one running Machine; do not rely on
+  scale-to-zero for the voice backend.
+- **Container control.** CPU, memory, region, health checks, and process
+  lifecycle are explicit. Fly usage is billed; consult current Fly pricing
+  rather than relying on legacy free-tier allowances.
 - **Single binary deploy** — one Dockerfile, `flyctl deploy`, done.
 
-### Why Netlify for the frontend (vs. serving from Fly)
+### Why Vercel for the frontend instead of serving it from Fly
 
 You could serve the React build statically from the Fly container —
 removes one host. But:
 
-- Netlify has a global CDN; Fly's static serving is just one region
-- Netlify has instant atomic rollbacks
-- Netlify auto-deploys preview branches with shareable URLs
+- Vercel serves static assets through a global CDN
+- Vercel provides atomic deployments and rollbacks
+- Vercel auto-deploys preview branches with shareable URLs
 - Frontend redeploys are zero-impact on the backend (no container
   restart that would drop in-flight call sessions)
 
@@ -86,23 +90,25 @@ git commit -m "Initial scaffold"
 gh repo create voice-agent --private --source=. --push
 ```
 
-### 2. Netlify (frontend)
+### 2. Vercel (frontend)
 
 ```bash
-npm install -g netlify-cli
-netlify login
-netlify init                          # link to GitHub repo
-# Build command: npm run build -w apps/web
-# Publish dir:   apps/web/dist
-# Set env: VITE_API_BASE_URL=https://api.yoursite.com
+npm install -g vercel
+vercel login
+vercel link
 ```
 
-Or use Netlify UI:
-1. New site from Git → pick repo
-2. Base directory: `apps/web`
-3. Build command: `npm install --prefix ../.. && npm run build -w apps/web`
-4. Publish directory: `apps/web/dist`
-5. Environment variables: `VITE_API_BASE_URL` = your Fly URL
+The recommended setup is the Vercel dashboard:
+1. Add New → Project → import the GitHub repository
+2. Root Directory: `apps/web`
+3. Framework Preset: Vite
+4. Build Command: `npm run build`
+5. Output Directory: `dist`
+6. Environment variable: `VITE_API_BASE_URL` = your Fly URL
+
+Do not configure `apps/server` as the Vercel project root. A clean server
+build may succeed there, but the resulting runtime cannot provide the
+long-lived WebSockets and background process this application requires.
 
 ### 3. Fly.io (backend)
 
@@ -144,7 +150,7 @@ In the Twilio console, point your number's webhooks at the Fly URL:
 
 ### 5. Custom domains (optional)
 
-- Netlify: add `app.yoursite.com` → CNAME to `<your-site>.netlify.app`
+- Vercel: add `app.yoursite.com` in Project Settings → Domains
 - Fly: `flyctl certs create api.yoursite.com` → CNAME to `<app>.fly.dev`
 - Update `VITE_API_BASE_URL` and `PUBLIC_BASE_URL` accordingly
 
@@ -174,16 +180,16 @@ jobs:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
 ```
 
-### Netlify auto-deploys on push (no Actions needed)
+### Vercel auto-deploys on push (no Actions needed)
 
-Configured via Netlify's Git integration; nothing to set up beyond the
-initial `netlify init`.
+Configure the repository through Vercel's Git integration. Pushes to `main`
+deploy production; pull requests receive preview deployments.
 
 ## Operational notes
 
 ### CORS
 
-Server must allow the Netlify origin. Configured via Fastify CORS
+Server must allow the Vercel production origin. Configure the Fastify CORS
 plugin reading `WEB_ORIGIN` env var (set on Fly to
 `https://app.yoursite.com`).
 
@@ -194,13 +200,13 @@ HTTP check that also verifies DB connectivity.
 
 ### Scaling
 
-When you outgrow free tier:
+When you outgrow the initial deployment:
 - Backend: `flyctl scale memory 1024` (1GB RAM) or
   `flyctl scale count 2` for redundancy. Note: scaling out backend to
   >1 instance breaks the in-process `EventBus` and `ScheduleQueue` —
   you'll need BullMQ + Redis (already planned for v2).
 - Database: move Neon to a paid tier or tune connection pooling when usage
-  exceeds the free tier.
+  exceeds the included allowance.
 
 ### Backups
 
@@ -213,7 +219,7 @@ free tier. For v1, periodically export logical backups before risky migrations.
   with ~3 min average = ~$0.20/task.
 - OpenAI Realtime: ~$0.06/min input audio, $0.24/min output. Same task
   ~$1.50/task.
-- Fly: free until traffic exceeds free tier limits.
+- Fly: billed according to Machine size, uptime, storage, and network usage.
 
 So fully-automated, **typical task cost is around $1.50-$2** —
 dominated by OpenAI Realtime audio output.

@@ -110,7 +110,7 @@
 
 ## Module breakdown
 
-### `web/` — frontend (Vite + React + TS, Netlify-deployable)
+### `web/` — frontend (Vite + React + TS, Vercel-deployable)
 
 Pages:
 - **People page** — CRUD for person targets (address book)
@@ -136,7 +136,7 @@ structured form data → form populates → user reviews and submits via
 standard POST.
 
 Frontend is a static SPA that talks to the server via REST + SSE +
-WebRTC (browser-to-OpenAI direct, no proxy). Netlify deploys this
+WebRTC (browser-to-OpenAI direct, no proxy). Vercel deploys this
 trivially. Backend lives elsewhere (see Hosting).
 
 ### `server/api/` — Fastify routes
@@ -313,7 +313,7 @@ voice_agent/
 ├── .gitignore
 ├── .env.example
 ├── apps/
-│   ├── web/                     # Vite + React frontend (Netlify-deployable)
+│   ├── web/                     # Vite + React frontend (Vercel-deployable)
 │   │   ├── src/
 │   │   │   ├── api/             # typed REST + SSE client
 │   │   │   ├── components/
@@ -349,15 +349,15 @@ voice_agent/
 
 | Concern | v1 (localhost) | Production |
 |---|---|---|
-| Frontend (`apps/web`) | `vite dev` on `:5173` | Netlify (static SPA) |
+| Frontend (`apps/web`) | `vite dev` on `:5173` | Vercel (static SPA) |
 | Backend (`apps/server`) | `tsx watch` on `:3000` + ngrok | Fly.io / Railway / Render (always-on Node container) |
 | Database | Neon Postgres dev branch or local Postgres | Neon Postgres |
 | Secrets | `.env` (gitignored) | Hosting platform secrets |
 | Twilio webhooks | ngrok URL → `:3000` | Backend hostname |
 
-Netlify cannot host the backend because:
-- Twilio Media Streams require a long-lived WebSocket (Netlify functions
-  cap at 10-26s execution)
+Vercel cannot host this backend because:
+- Twilio Media Streams require a long-lived inbound WebSocket, which does not
+  fit the Vercel Functions runtime
 - The TaskWorker / ScheduleQueue must run continuously
 - OpenAI Realtime sessions are long-lived WS connections
 
