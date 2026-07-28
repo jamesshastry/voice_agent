@@ -1,5 +1,23 @@
 # Deployment
 
+## Current deployment readiness
+
+This is the deployment runbook for the repository. The application code is
+ready to build, but the repository does **not** currently include the three
+deployment artifacts shown later in this guide:
+
+- root `Dockerfile`
+- root `fly.toml`
+- `apps/web/vercel.json`
+
+Create those files from the examples below before the first deployment. The
+GitHub Actions workflow is optional and should be added only after a successful
+manual Fly deployment.
+
+The current backend also does not validate Twilio webhook signatures. Treat the
+first deployment as a private alpha; add signature validation before exposing
+the number as a production service.
+
 ## Overview
 
 | Layer | v1 / first deploy | v2 (multi-user, scale) |
@@ -78,48 +96,143 @@ The split is worth the tiny overhead of CORS configuration.
 - Fly can stay focused on the always-on backend process and WebSockets instead
   of also owning durable database storage.
 
-## Setup steps (when ready to deploy)
+## Prerequisites
+
+- Node.js 20.10 or newer and npm
+- A GitHub repository containing this project
+- A Neon Postgres database
+- A Twilio account with a voice/SMS-capable number
+- An OpenAI API key with Realtime API access
+- Vercel and Fly.io accounts
+- `vercel` and `flyctl` installed locally
+
+Run the local release checks from the repository root before deploying:
+
+```bash
+npm ci
+npm run typecheck
+npm run build
+```
+
+## Setup steps
 
 ### 1. GitHub repo
 
-```bash
-cd voice_agent
-git init
-git add .
-git commit -m "Initial scaffold"
-gh repo create voice-agent --private --source=. --push
-```
+Push a clean, verified revision to GitHub. Do not deploy uncommitted local
+changes.
 
 ### 2. Vercel (frontend)
 
 ```bash
 npm install -g vercel
 vercel login
-vercel link
+vercel link --cwd apps/web
 ```
 
 The recommended setup is the Vercel dashboard:
 1. Add New → Project → import the GitHub repository
 2. Root Directory: `apps/web`
 3. Framework Preset: Vite
-4. Build Command: `npm run build`
-5. Output Directory: `dist`
-6. Environment variable: `VITE_API_BASE_URL` = your Fly URL
+4. Install Command: `npm install --prefix ../..`
+5. Build Command: `npm run build`
+6. Output Directory: `dist`
+7. Environment variable: `VITE_API_BASE_URL` = your Fly backend URL
+
+`VITE_API_BASE_URL` is embedded at build time. Redeploy the frontend after
+changing it. Set it for Production and for any Preview environment that should
+talk to the deployed backend.
+
+Create `apps/web/vercel.json` so direct visits to React Router routes do not
+return a Vercel 404:
+
+```json
+{
+  "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }]
+}
+```
 
 Do not configure `apps/server` as the Vercel project root. A clean server
 build may succeed there, but the resulting runtime cannot provide the
 long-lived WebSockets and background process this application requires.
 
-### 3. Fly.io (backend)
+The server currently accepts one explicit `WEB_ORIGIN`. Production works with
+the production Vercel URL, but arbitrary per-branch Vercel preview URLs will be
+blocked by CORS. Treat previews as build/visual checks until the server supports
+an origin allowlist or a stable preview alias.
+
+### 3. Fly.io backend artifacts
+
+Create a root `Dockerfile`. It builds the server from the npm workspace and
+keeps the Prisma CLI available for the Fly release migration:
+
+```dockerfile
+FROM node:22-slim
+
+WORKDIR /app
+
+COPY package.json package-lock.json tsconfig.base.json ./
+COPY apps/server/package.json apps/server/package.json
+COPY apps/web/package.json apps/web/package.json
+RUN npm ci
+
+COPY apps/server apps/server
+RUN npm run build -w apps/server
+
+ENV NODE_ENV=production
+ENV SERVER_HOST=0.0.0.0
+ENV SERVER_PORT=3000
+
+EXPOSE 3000
+CMD ["npm", "run", "start", "-w", "apps/server"]
+```
+
+Create a root `fly.toml`, replacing the app name and region if needed:
+
+```toml
+app = "voice-agent"
+primary_region = "sjc"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  NODE_ENV = "production"
+  SERVER_HOST = "0.0.0.0"
+  SERVER_PORT = "3000"
+
+[deploy]
+  release_command = "npx prisma migrate deploy --schema apps/server/prisma/schema.prisma"
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ["app"]
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/healthz"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "20s"
+
+[[vm]]
+  cpu_kind = "shared"
+  cpus = 1
+  memory = "512mb"
+```
+
+### 4. Fly.io backend deployment
 
 ```bash
 brew install flyctl
 flyctl auth login
-cd apps/server
-flyctl launch                          # creates fly.toml
-# - Choose org, region (sjc / ord recommended for US Twilio latency)
-# - Decline Fly Postgres prompt (we use Neon)
-# - Decline Redis prompt
+cd /path/to/voice_agent
+flyctl launch --no-deploy
+# Use the existing root Dockerfile and fly.toml.
+# Decline Fly Postgres and Redis; this project uses Neon and an in-process queue.
 flyctl secrets set \
   OPENAI_API_KEY=sk-... \
   OPENAI_REALTIME_MODEL=gpt-realtime \
@@ -132,23 +245,56 @@ flyctl secrets set \
   SEED_USER_PHONE_E164=+1... \
   SEED_USER_EMAIL=james@example.com \
   PUBLIC_BASE_URL=https://voice-agent.fly.dev \
-  DATABASE_URL=postgresql://USER:PASSWORD@HOST/DB?sslmode=require
+  DATABASE_URL='postgresql://USER:PASSWORD@HOST/DB?sslmode=require' \
+  WEB_ORIGIN=https://your-project.vercel.app
 flyctl deploy
 ```
 
-Create the Neon project/database before setting `DATABASE_URL`. Run Prisma
-migrations against Neon with `prisma migrate deploy` during deploy/CI.
+The `[deploy]` release command runs committed Prisma migrations before the new
+Machine becomes active. After the first successful deployment, seed the single
+v1 user once:
 
-### 4. Twilio webhooks
+```bash
+flyctl ssh console -C "node apps/server/dist/seed.js"
+```
+
+Do not rerun the seed command if you have already created and customized the
+operator profile.
+
+### 5. Twilio webhooks
 
 In the Twilio console, point your number's webhooks at the Fly URL:
 
 - **A CALL COMES IN** → `POST https://voice-agent.fly.dev/twilio/voice/inbound`
-- **CALL STATUS CHANGES** → `POST https://voice-agent.fly.dev/twilio/voice/status`
 - **A MESSAGE COMES IN** → `POST https://voice-agent.fly.dev/twilio/sms/inbound`
-- **MESSAGE STATUS CHANGES** → `POST https://voice-agent.fly.dev/twilio/sms/status`
 
-### 5. Custom domains (optional)
+Do not configure the number-level call-status or message-status fields. The app
+sets per-call and per-message callback URLs programmatically so they contain the
+attempt or message context needed by the webhook handlers.
+
+### 6. Verify the first deployment
+
+```bash
+curl --fail --silent https://voice-agent.fly.dev/healthz
+curl --fail --silent https://your-project.vercel.app
+flyctl status
+flyctl logs
+```
+
+Confirm that `/healthz` returns `"ok": true` and `"db": true`. The endpoint
+currently returns HTTP 200 even when `db` is false, so inspect the JSON body;
+the Fly HTTP check alone does not prove database connectivity.
+
+Then perform these controlled checks:
+
+1. Open the Vercel app and confirm the API-backed screens load.
+2. Add a test business and person.
+3. Call the Twilio number and confirm the inbound webhook responds.
+4. Run one outbound call to a phone you control.
+5. Confirm Twilio status callbacks update the task detail screen.
+6. Only then test an information-only call to a real business.
+
+### 7. Custom domains (optional)
 
 - Vercel: add `app.yoursite.com` in Project Settings → Domains
 - Fly: `flyctl certs create api.yoursite.com` → CNAME to `<app>.fly.dev`
@@ -158,6 +304,7 @@ In the Twilio console, point your number's webhooks at the Fly URL:
 
 ### GitHub Actions for Fly
 
+After a successful manual Fly deployment, create
 `.github/workflows/deploy-server.yml`:
 
 ```yaml
@@ -168,6 +315,10 @@ on:
     paths:
       - 'apps/server/**'
       - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.base.json'
+      - 'Dockerfile'
+      - 'fly.toml'
       - '.github/workflows/deploy-server.yml'
 jobs:
   deploy:
@@ -175,7 +326,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: superfly/flyctl-actions/setup-flyctl@master
-      - run: flyctl deploy --remote-only --config apps/server/fly.toml
+      - run: flyctl deploy --remote-only --config fly.toml
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
 ```
@@ -184,6 +335,18 @@ jobs:
 
 Configure the repository through Vercel's Git integration. Pushes to `main`
 deploy production; pull requests receive preview deployments.
+
+Useful inspection and rollback commands:
+
+```bash
+vercel ls
+vercel inspect <deployment-url>
+vercel logs <deployment-url>
+vercel rollback
+```
+
+To release a tested preview without rebuilding, use
+`vercel promote <deployment-url>`.
 
 ## Operational notes
 
@@ -195,8 +358,23 @@ plugin reading `WEB_ORIGIN` env var (set on Fly to
 
 ### Health checks
 
-Fly.io defaults to TCP health checks. We expose `GET /healthz` for an
-HTTP check that also verifies DB connectivity.
+The supplied `fly.toml` uses `GET /healthz`. The endpoint reports database
+connectivity in its JSON response, but currently returns HTTP 200 for both
+`db: true` and `db: false`. Use logs and response-body monitoring for database
+alerts until the endpoint returns a failing status when the database is down.
+
+### Rollback
+
+Vercel supports instant rollback from the Deployments dashboard. For Fly:
+
+```bash
+flyctl releases
+flyctl deploy --image <previous-image-reference>
+```
+
+Application rollback does not reverse a database migration. Before applying a
+destructive migration, create a Neon restore point or branch and document the
+corresponding reverse migration.
 
 ### Scaling
 
