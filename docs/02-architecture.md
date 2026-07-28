@@ -122,6 +122,8 @@ Pages:
   - `group_coordination`: event context + person picker + per-person ask
   - `doctor_appointment`: business picker + appointment params (reason,
     date window, time of day, urgency, provider preference)
+  - `automotive_service`: quote collection or bounded service booking,
+    vehicle details, selected shops, date window, and diagnostic-fee cap
   - Optional voice pre-fill panel (WebRTC + Realtime Orchestrator)
 - **Tasks dashboard** — list of all tasks with live status (SSE),
   filterable by kind
@@ -173,6 +175,7 @@ domain logic — that lives in playbooks.
 - `index.ts` — registry: `getPlaybook(kind): Playbook`
 - `group_coordination.ts` — multi-target ask aggregation
 - `doctor_appointment.ts` — single-business booking with IVR + credentials
+- `automotive_service.ts` — multi-shop quote comparison or bounded single-shop booking
 
 A `Playbook` is a value:
 
@@ -328,7 +331,7 @@ voice_agent/
 │       │   ├── integrations/    # twilio, openai
 │       │   ├── memory/          # interface (no-op v1)
 │       │   ├── orchestration/   # TaskWorker, Dispatcher, Router, Queue, Notifier, EventBus
-│       │   ├── playbooks/       # registry: group_coordination, doctor_appointment
+│       │   ├── playbooks/       # registry: group_coordination, doctor_appointment, automotive_service
 │       │   ├── realtime/        # RealtimeSession, MediaBridge
 │       │   ├── state/           # pure state machines
 │       │   ├── targets/         # person.ts, business.ts handlers

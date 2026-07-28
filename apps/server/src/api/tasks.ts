@@ -17,7 +17,11 @@ const taskCreateSchema = z.object({
         playbookParams: z.record(z.unknown()),
       }),
     )
-    .min(1),
+    .min(1)
+    .refine(
+      (targets) => new Set(targets.map((target) => target.targetId)).size === targets.length,
+      'duplicate targets are not allowed',
+    ),
 });
 
 export const taskRoutes: FastifyPluginAsync = async (app) => {
@@ -52,6 +56,11 @@ export const taskRoutes: FastifyPluginAsync = async (app) => {
 
     const playbook = getPlaybook(body.kind);
     const taskParams = playbook.taskParamsSchema.parse(body.params);
+    try {
+      playbook.validateTargetCount?.(taskParams, body.targets.length);
+    } catch (err) {
+      throw app.httpErrors.badRequest(err instanceof Error ? err.message : String(err));
+    }
 
     // Validate targets exist + per-target params
     const validatedTargets = await Promise.all(
@@ -60,6 +69,11 @@ export const taskRoutes: FastifyPluginAsync = async (app) => {
           where: { id: t.targetId, userId: user.id },
         });
         if (!target) throw new Error(`Target not found: ${t.targetId}`);
+        if (target.kind !== playbook.targetKind) {
+          throw app.httpErrors.badRequest(
+            `${body.kind} tasks require ${playbook.targetKind} targets`,
+          );
+        }
         const params = playbook.targetParamsSchema.parse(t.playbookParams);
         return { targetId: target.id, playbookParams: params };
       }),

@@ -16,6 +16,7 @@ import {
   StatGrid,
   StatusBadge,
 } from '../components/ui.js';
+import { AutomotiveTaskPanel } from './AutomotiveTaskPanel.js';
 
 export function TaskDetailPage(): JSX.Element {
   const { id } = useParams<{ id: string }>();
@@ -91,6 +92,8 @@ export function TaskDetailPage(): JSX.Element {
           )}
         </VStack>
       </Section>
+
+      {task.kind === 'automotive_service' && <AutomotiveTaskPanel task={task} />}
 
       <Section padding={4}>
         <VStack gap={3}>

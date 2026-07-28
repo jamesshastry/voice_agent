@@ -34,12 +34,16 @@ export const doctorAppointment: Playbook<
   typeof responseSchema
 > = {
   kind: 'doctor_appointment',
+  targetKind: 'business',
   taskParamsSchema,
   targetParamsSchema,
   responseSchema,
   defaultTimeoutMs: 4 * 60 * 60 * 1000, // 4 hours (business-hours window)
   outreachTools: ['record_response', 'send_dtmf', 'end_call'],
   needsCredentials: true,
+  validateTargetCount(_params, count) {
+    if (count !== 1) throw new Error('Doctor appointment tasks require exactly one business');
+  },
 
   buildOutreachPrompt(ctx) {
     const params = ctx.taskParams as z.infer<typeof taskParamsSchema>;

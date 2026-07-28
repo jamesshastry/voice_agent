@@ -14,7 +14,7 @@ The agent is **asynchronous and multi-channel**: tasks can take hours,
 involve multiple call/SMS round-trips with third parties, and report
 back when complete.
 
-## v1 scope — two task kinds, one shared runtime
+## v1 scope — three task kinds, one shared runtime
 
 **Task kind 1: `group_coordination`** — multi-target, per-person ask.
 
@@ -49,17 +49,31 @@ when prompted), waits on hold, talks to a human scheduler, provides
 credentials, and books the appointment. Reports back with confirmed
 date/time + confirmation number, or escalation reasons if not booked.
 
-These two tasks intentionally exercise both shapes of the system:
-multi-target with light playbook (group coordination) and single-target
-with deep playbook (doctor appointment). Adding new task kinds later
-(subscription cancellation, parking ticket dispute, etc.) is one
-playbook file each.
+**Task kind 3: `automotive_service`** — selected-business quote collection
+or a single-shop service booking.
+
+The user supplies vehicle details, the requested repair or diagnosis, a date
+window, transportation preference, and a maximum diagnostic fee. Quote mode
+calls at least two businesses and captures comparable estimate ranges,
+itemization, warranty, validity, and availability. Booking mode calls one shop
+and may accept a diagnostic fee only within the user's cap.
+
+The agent never authorizes repair work, parts, teardown, payment, towing,
+storage, or rental charges. Any such request is returned to the user as an
+explicit approval-required outcome.
+
+The original two tasks exercise both shapes of the system: multi-target with
+light playbook (group coordination) and single-target with deep playbook
+(doctor appointment). Automotive service extends both shapes through
+multi-business quote collection and bounded single-shop booking. Adding new
+task kinds later (subscription cancellation, parking ticket dispute, etc.) is
+one playbook file each.
 
 ## User experience
 
 - **Web app (UI-first)** — primary interface. Task creation flow: pick
-  task kind → fill the form for that kind (different forms for group
-  coordination vs. doctor appointment) → submit.
+  task kind → fill the form for that kind (group coordination, doctor
+  appointment, or automotive service) → submit.
 - **Voice pre-fill (optional)** — user can talk to the agent via browser
   mic to dictate the task; the agent infers task kind, picks
   targets/business, fills structured fields, and pre-populates the form
@@ -111,7 +125,7 @@ playbook file each.
 - Production deployment (will run locally)
 - Audio recording (transcript-only — see [01-decisions.md](./01-decisions.md))
 - Browser automation tasks
-- Task kinds beyond `group_coordination` and `doctor_appointment`
+- Task kinds beyond `group_coordination`, `doctor_appointment`, and `automotive_service`
   (subscription cancellation, parking ticket, flight refund, etc. — see
   [06-future-vision.md](./06-future-vision.md))
 - Mobile apps
@@ -137,10 +151,17 @@ Robust v1 — not just happy path. Specifically:
 - Successfully books an appointment OR reports clear failure reason
 - Outcome (date/time/confirmation #) captured back to user
 
+**For automotive_service:**
+- Quote collection requires at least two selected business targets
+- Estimates distinguish firm, range, preliminary, and inspection-required responses
+- Booking respects the date window and diagnostic-fee cap
+- Repair, parts, payment, teardown, towing, storage, and rental authorization are prohibited
+- Shop-by-shop details and approval-required outcomes are visible on the task
+
 **Cross-cutting:**
 - Per-target state survives server restarts (DB-backed)
 - Live dashboard accurately reflects state
-- Both task kinds use the same playbook registry (proves the abstraction)
+- All task kinds use the same playbook registry (proves the abstraction)
 
 The in-process scheduler is the one piece that does *not* survive restart;
 that's deliberate v2 work.

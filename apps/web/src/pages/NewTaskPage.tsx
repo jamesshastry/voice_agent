@@ -12,8 +12,13 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { useNavigate } from 'react-router-dom';
 import { api, type Target } from '../api/client.js';
 import { ErrorBanner, LinkButton, PageHeader, Stat, StatGrid } from '../components/ui.js';
+import {
+  AutomotiveServiceForm,
+  emptyAutomotiveDraft,
+  type AutomotiveDraft,
+} from './AutomotiveServiceForm.js';
 
-type Kind = 'group_coordination' | 'doctor_appointment';
+type Kind = 'group_coordination' | 'doctor_appointment' | 'automotive_service';
 
 interface ParticipantDraft {
   targetId: string;
@@ -48,12 +53,33 @@ export function NewTaskPage(): JSX.Element {
   const [urgency, setUrgency] = useState<'routine' | 'soon' | 'urgent'>('routine');
   const [providerPref, setProviderPref] = useState('');
 
+  // Automotive-service state
+  const [automotive, setAutomotive] = useState<AutomotiveDraft>(emptyAutomotiveDraft);
+
   useEffect(() => {
-    void api.listTargets('person').then(setPeople);
-    void api.listTargets('business').then(setBusinesses);
+    let isActive = true;
+    void Promise.all([api.listTargets('person'), api.listTargets('business')])
+      .then(([nextPeople, nextBusinesses]) => {
+        if (!isActive) return;
+        setPeople(nextPeople);
+        setBusinesses(nextBusinesses);
+      })
+      .catch((err: unknown) => {
+        if (isActive) setError(String(err));
+      });
+    return () => {
+      isActive = false;
+    };
   }, []);
 
-  useEffect(() => () => stopVoicePrefill(), []);
+  useEffect(
+    () => () => {
+      dcRef.current?.close();
+      pcRef.current?.close();
+      micStreamRef.current?.getTracks().forEach((track) => track.stop());
+    },
+    [],
+  );
 
   const submit = async (): Promise<void> => {
     setError(null);
@@ -74,7 +100,7 @@ export function NewTaskPage(): JSX.Element {
           })),
         });
         nav(`/tasks/${task.id}`);
-      } else {
+      } else if (kind === 'doctor_appointment') {
         if (!businessId || !reason || !windowStart || !windowEnd) {
           throw new Error('Pick a business and fill required fields');
         }
@@ -91,6 +117,9 @@ export function NewTaskPage(): JSX.Element {
           },
           targets: [{ targetId: businessId, playbookParams: {} }],
         });
+        nav(`/tasks/${task.id}`);
+      } else {
+        const task = await api.createTask(buildAutomotiveTask(automotive));
         nav(`/tasks/${task.id}`);
       }
     } catch (e) {
@@ -112,8 +141,8 @@ export function NewTaskPage(): JSX.Element {
           ask: stringFromRecord(target.playbookParams, 'ask'),
         }))
         .filter((row) => row.targetId);
-      setParticipants(rows.length > 0 ? rows : participants);
-    } else {
+      if (rows.length > 0) setParticipants(rows);
+    } else if (draft.kind === 'doctor_appointment') {
       const target = draft.targets.find((candidate) => candidate.targetKind === 'business');
       if (target) setBusinessId(resolveTargetId(target, businesses));
       setReason(stringFromRecord(draft.params, 'reasonForVisit') || draft.context || '');
@@ -129,6 +158,35 @@ export function NewTaskPage(): JSX.Element {
         setUrgency(nextUrgency);
       }
       setProviderPref(stringFromRecord(draft.params, 'providerPreference'));
+    } else {
+      const vehicle = recordFromRecord(draft.params, 'vehicle');
+      const dateWindow = recordFromRecord(draft.params, 'dateWindow');
+      const mode = stringFromRecord(draft.params, 'mode');
+      const resolvedShopIds = draft.targets
+        .filter((target) => target.targetKind === 'business')
+        .map((target) => resolveTargetId(target, businesses))
+        .filter(Boolean);
+      setAutomotive({
+        ...emptyAutomotiveDraft,
+        mode: mode === 'book_appointment' ? 'book_appointment' : 'quote_collection',
+        shopIds: resolvedShopIds,
+        title: draft.title ?? '',
+        vehicleYear: scalarFromRecord(vehicle, 'year'),
+        vehicleMake: stringFromRecord(vehicle, 'make'),
+        vehicleModel: stringFromRecord(vehicle, 'model'),
+        vehicleTrim: stringFromRecord(vehicle, 'trim'),
+        mileage: scalarFromRecord(vehicle, 'mileage'),
+        vin: stringFromRecord(vehicle, 'vin'),
+        serviceRequest:
+          stringFromRecord(draft.params, 'serviceRequest') || draft.context || '',
+        symptoms: stringFromRecord(draft.params, 'symptoms'),
+        drivability: automotiveDrivability(draft.params.drivability),
+        windowStart: stringFromRecord(dateWindow, 'start'),
+        windowEnd: stringFromRecord(dateWindow, 'end'),
+        timeOfDay: automotiveTimeOfDay(draft.params.timeOfDay),
+        transportationNeed: automotiveTransportation(draft.params.transportationNeed),
+        maxDiagnosticFeeUsd: scalarFromRecord(draft.params, 'maxDiagnosticFeeUsd') || '0',
+      });
     }
   };
 
@@ -208,6 +266,7 @@ export function NewTaskPage(): JSX.Element {
             options={[
               { value: 'group_coordination', label: 'Group coordination' },
               { value: 'doctor_appointment', label: 'Doctor appointment' },
+              { value: 'automotive_service', label: 'Automotive service' },
             ]}
           />
         </FormLayout>
@@ -223,7 +282,7 @@ export function NewTaskPage(): JSX.Element {
           setParticipants={setParticipants}
           people={people}
         />
-      ) : (
+      ) : kind === 'doctor_appointment' ? (
         <DoctorAppointmentForm
           title={title}
           setTitle={setTitle}
@@ -243,6 +302,12 @@ export function NewTaskPage(): JSX.Element {
           providerPref={providerPref}
           setProviderPref={setProviderPref}
         />
+      ) : (
+        <AutomotiveServiceForm
+          businesses={businesses}
+          draft={automotive}
+          onChange={setAutomotive}
+        />
       )}
 
       <ErrorBanner title="Task was not created" error={error} />
@@ -260,9 +325,9 @@ export function NewTaskPage(): JSX.Element {
           </Text>
           <HStack gap={2} align="center" wrap="wrap">
           {voiceStatus === 'idle' ? (
-            <Button label="Start voice" variant="secondary" icon="microphone" clickAction={startVoicePrefill} />
+            <Button label="Start voice" variant="secondary" clickAction={startVoicePrefill} />
           ) : (
-            <Button label="Stop voice" variant="secondary" icon="stop" onClick={stopVoicePrefill} />
+            <Button label="Stop voice" variant="secondary" onClick={stopVoicePrefill} />
           )}
             <Text type="supporting">Status: {voiceStatus}</Text>
           </HStack>
@@ -380,6 +445,90 @@ function recordFromRecord(record: Record<string, unknown>, key: string): Record<
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
+}
+
+function scalarFromRecord(record: Record<string, unknown>, key: string): string {
+  const value = record[key];
+  return typeof value === 'string' || typeof value === 'number' ? String(value) : '';
+}
+
+function automotiveDrivability(value: unknown): AutomotiveDraft['drivability'] {
+  return value === 'drivable' || value === 'limited' || value === 'unsafe' ? value : 'unknown';
+}
+
+function automotiveTimeOfDay(value: unknown): AutomotiveDraft['timeOfDay'] {
+  return value === 'morning' || value === 'afternoon' ? value : 'either';
+}
+
+function automotiveTransportation(value: unknown): AutomotiveDraft['transportationNeed'] {
+  return value === 'wait' ||
+    value === 'drop_off' ||
+    value === 'shuttle' ||
+    value === 'loaner'
+    ? value
+    : 'none';
+}
+
+function buildAutomotiveTask(draft: AutomotiveDraft): Parameters<typeof api.createTask>[0] {
+  const year = Number(draft.vehicleYear);
+  const mileage = draft.mileage.trim() ? Number(draft.mileage) : undefined;
+  const maxDiagnosticFeeUsd = Number(draft.maxDiagnosticFeeUsd);
+  const requiredText = [draft.vehicleMake, draft.vehicleModel, draft.serviceRequest];
+
+  if (!Number.isInteger(year) || year < 1886 || year > 2100 || requiredText.some((v) => !v.trim())) {
+    throw new Error('Fill the vehicle year, make, model, and requested service');
+  }
+  if (mileage !== undefined && (!Number.isInteger(mileage) || mileage < 0)) {
+    throw new Error('Mileage must be a non-negative whole number');
+  }
+  if (draft.vin && !/^[A-HJ-NPR-Z0-9]{17}$/.test(draft.vin.trim().toUpperCase())) {
+    throw new Error('VIN must be 17 characters and cannot contain I, O, or Q');
+  }
+  if (!draft.windowStart || !draft.windowEnd || draft.windowStart > draft.windowEnd) {
+    throw new Error('Choose a valid service date window');
+  }
+  if (!Number.isFinite(maxDiagnosticFeeUsd) || maxDiagnosticFeeUsd < 0) {
+    throw new Error('Maximum diagnostic fee must be zero or greater');
+  }
+  const shopIds = Array.from(new Set(draft.shopIds.filter(Boolean)));
+  if (draft.mode === 'quote_collection' && shopIds.length < 2) {
+    throw new Error('Choose at least two repair shops to collect quotes');
+  }
+  if (draft.mode === 'book_appointment' && shopIds.length !== 1) {
+    throw new Error('Choose one repair shop for the appointment');
+  }
+
+  const vehicleLabel = `${year} ${draft.vehicleMake.trim()} ${draft.vehicleModel.trim()}`;
+  const title =
+    draft.title.trim() ||
+    (draft.mode === 'quote_collection'
+      ? `Repair quotes for ${vehicleLabel}`
+      : `Service appointment for ${vehicleLabel}`);
+
+  return {
+    kind: 'automotive_service',
+    title,
+    context: draft.serviceRequest.trim(),
+    params: {
+      mode: draft.mode,
+      vehicle: {
+        year,
+        make: draft.vehicleMake.trim(),
+        model: draft.vehicleModel.trim(),
+        ...(draft.vehicleTrim.trim() ? { trim: draft.vehicleTrim.trim() } : {}),
+        ...(mileage !== undefined ? { mileage } : {}),
+        ...(draft.vin.trim() ? { vin: draft.vin.trim().toUpperCase() } : {}),
+      },
+      serviceRequest: draft.serviceRequest.trim(),
+      ...(draft.symptoms.trim() ? { symptoms: draft.symptoms.trim() } : {}),
+      drivability: draft.drivability,
+      dateWindow: { start: draft.windowStart, end: draft.windowEnd },
+      timeOfDay: draft.timeOfDay,
+      transportationNeed: draft.transportationNeed,
+      maxDiagnosticFeeUsd,
+    },
+    targets: shopIds.map((targetId) => ({ targetId, playbookParams: {} })),
+  };
 }
 
 interface GroupProps {

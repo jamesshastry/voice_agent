@@ -16,6 +16,10 @@ export const sendDtmf: ToolDef<typeof schema, { acknowledged: true; sent: boolea
     'Press keypad digits during a phone call (for IVR navigation). Use when the IVR says "press N for X".',
   schema,
   async execute({ digits }, ctx) {
+    if (ctx.sendDtmf) {
+      return { acknowledged: true, sent: await ctx.sendDtmf(digits) };
+    }
+
     const attempt = await prisma.callAttempt.findFirst({
       where: {
         outcome: 'IN_PROGRESS',

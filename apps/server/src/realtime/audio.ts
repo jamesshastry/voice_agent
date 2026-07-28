@@ -41,6 +41,58 @@ export function resamplePcm16Mono(input: Buffer, fromRate: number, toRate: numbe
   return out;
 }
 
+const DTMF_FREQUENCIES: Readonly<Record<string, readonly [number, number]>> = {
+  '1': [697, 1209],
+  '2': [697, 1336],
+  '3': [697, 1477],
+  '4': [770, 1209],
+  '5': [770, 1336],
+  '6': [770, 1477],
+  '7': [852, 1209],
+  '8': [852, 1336],
+  '9': [852, 1477],
+  '*': [941, 1209],
+  '0': [941, 1336],
+  '#': [941, 1477],
+};
+
+/** Generate standard dual-tone keypad audio for an active 8 kHz phone media stream. */
+export function synthesizeDtmfPcm16(
+  digits: string,
+  sampleRate = 8_000,
+  toneMs = 180,
+  gapMs = 100,
+): Buffer {
+  const toneSamples = Math.round((sampleRate * toneMs) / 1_000);
+  const gapSamples = Math.round((sampleRate * gapMs) / 1_000);
+  const samplesPerDigit = toneSamples + gapSamples;
+  const out = Buffer.alloc(samplesPerDigit * digits.length * 2);
+  const rampSamples = Math.max(1, Math.round(sampleRate * 0.008));
+  const amplitude = 12_000;
+
+  for (let digitIndex = 0; digitIndex < digits.length; digitIndex += 1) {
+    const digit = digits[digitIndex] ?? '';
+    const frequencies = DTMF_FREQUENCIES[digit];
+    if (!frequencies) throw new Error(`Unsupported DTMF digit: ${digit}`);
+    const [low, high] = frequencies;
+    const offset = digitIndex * samplesPerDigit;
+
+    for (let i = 0; i < toneSamples; i += 1) {
+      const time = i / sampleRate;
+      const attack = Math.min(1, i / rampSamples);
+      const release = Math.min(1, (toneSamples - i - 1) / rampSamples);
+      const envelope = Math.min(attack, release);
+      const sample =
+        ((Math.sin(2 * Math.PI * low * time) + Math.sin(2 * Math.PI * high * time)) / 2) *
+        amplitude *
+        envelope;
+      out.writeInt16LE(Math.round(sample), (offset + i) * 2);
+    }
+  }
+
+  return out;
+}
+
 function decodeMulawSample(value: number): number {
   const inverted = (~value) & 0xff;
   const sign = inverted & 0x80;

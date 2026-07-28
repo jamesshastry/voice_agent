@@ -13,6 +13,8 @@ export interface ToolContext {
   taskId?: string;
   taskTargetId?: string;
   conversationId?: string;
+  /** Active media-stream transport, when a call can send in-band DTMF without disconnecting. */
+  sendDtmf?: (digits: string) => Promise<boolean>;
 }
 
 export interface ToolDef<S extends ZodTypeAny = ZodTypeAny, R = unknown> {

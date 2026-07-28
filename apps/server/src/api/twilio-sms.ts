@@ -107,9 +107,7 @@ async function parseSmsResponse(
           `Task kind: ${taskKind}`,
           `Task context: ${taskContext}`,
           `Inbound SMS reply: ${messageBody}`,
-          taskKind === 'group_coordination'
-            ? 'Expected JSON shape: {"availableDates": string[], "blocked": string[], "notes": string, "confidence": "high"|"medium"|"low"}'
-            : 'Expected JSON shape: {"booked": boolean, "slot"?: string, "providerName"?: string, "confirmationNumber"?: string, "failureReason"?: string, "recommendedFollowUp"?: string, "notes"?: string}',
+          expectedSmsShape(taskKind),
         ].join('\n'),
       },
     ],
@@ -118,6 +116,16 @@ async function parseSmsResponse(
   const parsed = JSON.parse(content) as unknown;
   const payload = playbook.responseSchema.parse(parsed) as Record<string, unknown>;
   return payload;
+}
+
+function expectedSmsShape(taskKind: string): string {
+  if (taskKind === 'group_coordination') {
+    return 'Expected JSON shape: {"availableDates": string[], "blocked": string[], "notes": string, "confidence": "high"|"medium"|"low"}';
+  }
+  if (taskKind === 'automotive_service') {
+    return 'Expected JSON shape: {"outcome":"quote_provided"|"appointment_booked"|"needs_approval"|"unavailable"|"could_not_quote", "estimate"?: {"type":"firm"|"range"|"preliminary"|"inspection_required", "lowUsd"?:number, "highUsd"?:number, "diagnosticFeeUsd"?:number, "partsUsd"?:number, "laborUsd"?:number, "taxesAndFeesUsd"?:number, "taxesIncluded"?:boolean, "warranty"?:string, "validUntil"?:string}, "appointment"?: {"scheduledAt":string, "confirmationNumber"?:string, "dropOffInstructions"?:string, "transportation"?:string}, "earliestAvailability"?:string, "approvalRequired":boolean, "approvalReason"?:string, "notes"?:string}';
+  }
+  return 'Expected JSON shape: {"booked": boolean, "slot"?: string, "providerName"?: string, "confirmationNumber"?: string, "failureReason"?: string, "recommendedFollowUp"?: string, "notes"?: string}';
 }
 
 function isOptOut(body: string): boolean {

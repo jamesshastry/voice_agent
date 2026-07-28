@@ -1,4 +1,4 @@
-import type WebSocket from 'ws';
+import WebSocket from 'ws';
 import { RealtimeSession } from './RealtimeSession.js';
 import { prisma } from '../db/client.js';
 import { getPlaybook } from '../playbooks/index.js';
@@ -6,7 +6,12 @@ import { buildOutreach } from '../agents/outreach.js';
 import { getCredentials } from '../credentials/repo.js';
 import type { PlaybookContext } from '../playbooks/types.js';
 import { emit } from '../orchestration/EventBus.js';
-import { decodeMulawToPcm16, encodePcm16ToMulaw, resamplePcm16Mono } from './audio.js';
+import {
+  decodeMulawToPcm16,
+  encodePcm16ToMulaw,
+  resamplePcm16Mono,
+  synthesizeDtmfPcm16,
+} from './audio.js';
 
 /**
  * Bridges a Twilio Media Stream WebSocket to an OpenAI Realtime session.
@@ -67,6 +72,7 @@ export async function bridgeMediaStream(
 
   const agent = buildOutreach(playbook, ctx);
   let streamSid: string | null = null;
+  let isSendingDtmf = false;
 
   const session = new RealtimeSession({
     agent,
@@ -75,8 +81,17 @@ export async function bridgeMediaStream(
       taskId: taskTarget.taskId,
       taskTargetId: taskTarget.id,
       conversationId: conversation.id,
+      sendDtmf: async (digits) => {
+        isSendingDtmf = true;
+        try {
+          return await sendDtmfToTwilio(twilioWs, streamSid, digits);
+        } finally {
+          isSendingDtmf = false;
+        }
+      },
     },
     onAudioOut: (audio) => {
+      if (isSendingDtmf) return;
       const pcm8 = resamplePcm16Mono(audio, 24_000, 8_000);
       const mulaw = encodePcm16ToMulaw(pcm8);
       sendMediaToTwilio(twilioWs, streamSid, mulaw);
@@ -142,6 +157,28 @@ export async function bridgeMediaStream(
       outcome: attempt.outcome,
     });
   });
+}
+
+async function sendDtmfToTwilio(
+  ws: WebSocket,
+  streamSid: string | null,
+  digits: string,
+): Promise<boolean> {
+  if (!streamSid || ws.readyState !== WebSocket.OPEN) return false;
+
+  // Clear any buffered speech so the IVR receives clean, uninterrupted tones.
+  ws.send(JSON.stringify({ event: 'clear', streamSid }));
+  const mulaw = encodePcm16ToMulaw(synthesizeDtmfPcm16(digits));
+  const frameBytes = 160; // 20 ms at Twilio's 8 kHz mu-law rate
+  for (let offset = 0; offset < mulaw.length; offset += frameBytes) {
+    sendMediaToTwilio(ws, streamSid, mulaw.subarray(offset, offset + frameBytes));
+    await delay(20);
+  }
+  return true;
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function sendMediaToTwilio(ws: WebSocket, streamSid: string | null, mulawPayload: Buffer): void {

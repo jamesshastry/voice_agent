@@ -2,6 +2,10 @@
 
 Voice Agent is a single-user voice/SMS operator console. It can create outreach tasks, manage people and businesses, run Twilio-backed voice/SMS workflows, and compare voice architecture experiment runs from either the CLI or the web UI.
 
+Supported task playbooks include group coordination, doctor appointments, and
+automotive quote collection or service booking with explicit authorization
+limits.
+
 The repo is a Node/TypeScript monorepo with:
 
 - `apps/server`: Fastify API, Prisma/Postgres data model, Twilio webhooks, workers, and experiment runner.

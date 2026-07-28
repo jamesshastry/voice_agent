@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { ToolDef } from './types.js';
 
 const schema = z.object({
-  kind: z.enum(['group_coordination', 'doctor_appointment']),
+  kind: z.enum(['group_coordination', 'doctor_appointment', 'automotive_service']),
   title: z.string(),
   context: z.string().describe('Free-text description of the event/situation'),
   params: z.record(z.unknown()).describe('Per-kind parameter object'),

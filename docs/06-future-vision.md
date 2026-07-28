@@ -65,15 +65,15 @@ doesn't have an abstraction supporting it, that's a v1 gap to address now.
 ## Roadmap (rough)
 
 ### v1 (now)
-- 2 task kinds: `group_coordination`, `doctor_appointment`
+- 3 task kinds: `group_coordination`, `doctor_appointment`, `automotive_service`
 - Single seeded user
 - Plain-text credentials vault
 - In-memory schedule queue
 - No memory (interface only)
 - Localhost + ngrok
 
-### v1.5 (validate the playbook pattern)
-- Add 1 more task kind to prove the registry: probably
+### v1.5 (extend the validated playbook pattern)
+- Add another task kind, probably
   `subscription_cancellation` (single business target, deeper playbook
   with retention-handling sub-states)
 - Add `Step` state machine for multi-step tasks

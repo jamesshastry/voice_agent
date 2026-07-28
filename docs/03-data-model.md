@@ -7,7 +7,7 @@
 | `User` | The single seeded user (v1). Multi-user later — every other entity has `userId` FK. |
 | `UserCredentials` | Vault: name, DOB, insurance provider, member ID, etc. Used by playbooks during business calls. Plain in v1; encrypted in v2. |
 | `Target` | A callable entity. Polymorphic via `kind`: `"person"` (friend/family contact) or `"business"` (doctor's office, etc.). |
-| `Task` | A user-initiated job. Has a `kind` (`"group_coordination"` or `"doctor_appointment"`); behavior driven by playbook of that kind. |
+| `Task` | A user-initiated job. Has a `kind` (`"group_coordination"`, `"doctor_appointment"`, or `"automotive_service"`); behavior driven by playbook of that kind. |
 | `TaskTarget` | Join: which Targets are part of which Task, with per-target playbook params and per-target status. |
 | `CallAttempt` | One phone-call event. Multiple attempts per TaskTarget. |
 | `Message` | One SMS event (in or out). Person targets only. |
@@ -194,6 +194,7 @@ model Task {
 enum TaskKind {
   group_coordination
   doctor_appointment
+  automotive_service
 }
 
 enum TaskStatus {
@@ -217,6 +218,7 @@ model TaskTarget {
   playbookParams  Json                // shape varies by task.kind
                                       //   group_coordination: { ask: "Which weekends in June work?" }
                                       //   doctor_appointment: { reason, dateWindow, providerPref?, urgency }
+                                      //   automotive_service: {}
   status          ParticipantStatus   @default(PENDING)
   attemptCount    Int                 @default(0)
   lastActionAt    DateTime?
@@ -344,19 +346,26 @@ model Turn {
   - `doctor_appointment`: `{ reasonForVisit, dateWindow: {start, end},
     timeOfDay?: "morning"|"afternoon", providerPreference?, urgency:
     "routine"|"soon"|"urgent" }`
+  - `automotive_service`: `{ mode, vehicle, serviceRequest, symptoms?,
+    drivability, dateWindow, timeOfDay, transportationNeed,
+    maxDiagnosticFeeUsd }`
 - **`Task.timeoutAt`** — explicit (not derived) so the queue can be
   rebuilt from DB on restart. Default is per-kind: 24h for
-  group_coordination, 4h for doctor_appointment (business hours window).
+  group_coordination, 4h for doctor_appointment and automotive_service
+  (business hours window).
 - **`TaskTarget.playbookParams`** — payload schema also per-kind:
   - `group_coordination`: `{ ask: string }`
   - `doctor_appointment`: `{}` (the params are on Task, not per-target,
     since there's only one target)
+  - `automotive_service`: `{}` (vehicle and authority parameters live on Task)
 - **`Response.payload`** — schema per `task.kind`:
   - `group_coordination`: `{ availableDates: string[], blocked: string[],
     notes: string, confidence: "high"|"medium"|"low" }`
   - `doctor_appointment`: `{ booked: bool, slot?: ISOdatetime,
     confirmationNumber?: string, providerName?: string,
     failureReason?: string, recommendedFollowUp?: string }`
+  - `automotive_service`: `{ outcome, estimate?, appointment?,
+    earliestAvailability?, approvalRequired, approvalReason?, notes? }`
 - **`Conversation.taskTargetId`** — nullable on purpose. Web Orchestrator
   conversations (the user dictating a task to the browser-side agent)
   have no TaskTarget — they're pre-task. Once the user submits the

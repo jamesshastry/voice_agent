@@ -1,6 +1,7 @@
 import type { AnyPlaybook } from './types.js';
 import { groupCoordination } from './group_coordination.js';
 import { doctorAppointment } from './doctor_appointment.js';
+import { automotiveService } from './automotive_service.js';
 
 const REGISTRY = new Map<string, AnyPlaybook>();
 
@@ -11,6 +12,7 @@ function register(pb: AnyPlaybook): void {
 
 register(groupCoordination);
 register(doctorAppointment);
+register(automotiveService);
 
 export function getPlaybook(kind: string): AnyPlaybook {
   const pb = REGISTRY.get(kind);

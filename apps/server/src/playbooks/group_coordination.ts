@@ -24,6 +24,7 @@ export const groupCoordination: Playbook<
   typeof responseSchema
 > = {
   kind: 'group_coordination',
+  targetKind: 'person',
   taskParamsSchema,
   targetParamsSchema,
   responseSchema,

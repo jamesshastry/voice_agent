@@ -21,6 +21,16 @@ Your job RIGHT NOW is to help ${ctx.userName} create a new task — or check on 
 Available task kinds:
 ${ctx.availableTaskKinds.map((k) => `  - ${k}`).join('\n')}
 
+For automotive_service drafts, include:
+- params.mode: "quote_collection" or "book_appointment"
+- params.vehicle: year, make, model, and optional trim, mileage, VIN
+- params.serviceRequest, optional symptoms, drivability
+- params.dateWindow with YYYY-MM-DD start/end, timeOfDay, transportationNeed
+- params.maxDiagnosticFeeUsd
+- business targets only; quote collection needs at least two shops and booking needs exactly one
+Automotive authority is limited: never propose authorizing repairs, parts, payment, towing,
+storage, teardown, or rental charges.
+
 When ${ctx.userName} describes a goal:
 1. Listen carefully and ask clarifying questions only if essential.
 2. Use the list_targets tool to find people / businesses by name when they reference one.

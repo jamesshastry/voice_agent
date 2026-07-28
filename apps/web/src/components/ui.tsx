@@ -172,9 +172,9 @@ export function formatStatus(status: string): string {
 }
 
 function badgeVariant(status: string): 'neutral' | 'info' | 'success' | 'warning' | 'error' {
-  if (['COMPLETED', 'RESPONDED'].includes(status)) return 'success';
+  if (['COMPLETED', 'RESPONDED', 'QUOTE_PROVIDED', 'APPOINTMENT_BOOKED'].includes(status)) return 'success';
   if (['FAILED', 'UNREACHABLE', 'OPTED_OUT', 'CANCELLED'].includes(status)) return 'error';
-  if (['AWAITING_RESPONSES', 'PENDING'].includes(status)) return 'warning';
+  if (['AWAITING_RESPONSES', 'PENDING', 'NEEDS_APPROVAL'].includes(status)) return 'warning';
   if (['RUNNING', 'CONTACTING'].includes(status)) return 'info';
   return 'neutral';
 }

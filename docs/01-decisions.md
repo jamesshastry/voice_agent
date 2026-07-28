@@ -16,13 +16,13 @@ Record of locked-in choices and the reasoning. Revisit when assumptions change.
 | 8 | Address book | Persistent, managed via dedicated UI | Tasks pick contacts from the book. Inline-added contacts can be saved. Avoids re-typing for repeat groups. |
 | 9 | Per-participant ask | Free text, one ask per participant | Maximally flexible; agent interprets naturally. Structured templates (yes/no, date-pick) are a v2 ergonomics win, not needed yet. |
 | 10 | WhatsApp | Not in v1 | Investigated and rejected: WhatsApp Business API is 1:1 only (no group posting), unofficial libraries violate ToS. SMS is the messaging fallback. |
-| 11 | v1 task kinds | `group_coordination` + `doctor_appointment` | Two kinds chosen to exercise both shapes (multi-target + single-target with deep playbook). Validates the playbook registry from day one. |
+| 11 | v1 task kinds | `group_coordination` + `doctor_appointment` + `automotive_service` | The original two kinds exercise multi-target and deep single-target playbooks. Automotive service extends the registry with multi-business quote comparison, bounded booking, and explicit approval limits. |
 | 12 | Polymorphic Task via `kind` + playbook registry | One `kind` field; each kind has its own playbook module | New task kinds = one new playbook file. No edits to TaskWorker / Dispatcher / Notifier. |
-| 13 | `Target` polymorphism (Person OR Business) | Single `Target` table with discriminated `kind` | Both task types use the same Target abstraction. Person has phone+email; Business adds phone, hours, IVR hints, notes. |
+| 13 | `Target` polymorphism (Person OR Business) | Single `Target` table with discriminated `kind` | All task types use the same Target abstraction. Person has phone+email; Business adds phone, hours, IVR hints, notes. |
 | 14 | User model | Single seeded user, every table has `userId` FK | Multi-user becomes a config flag, not a schema migration. |
 | 15 | Credentials vault | Plain in v1; encrypted in v2 | Doctor calls need DOB, insurance ID, etc. v1 stores plain in Postgres for the single-user dev app. v2 adds field-level encryption. |
 | 16 | Memory | Interface in v1, no-op impl | `getRelevantContext(user, situation)` returns `[]` for now. v2 plugs in vector store / episodic memory without touching agents. |
-| 17 | IVR navigation | DTMF tool on outreach agent | Agent calls `send_dtmf("2")` when it hears "press 2 for appointments". Twilio supports mid-call DTMF via `<Play digits="...">`. |
+| 17 | IVR navigation | DTMF tool on outreach agent | Agent calls `send_dtmf("2")` when it hears "press 2 for appointments". The MediaBridge sends in-band DTMF audio so the live AI conversation is not disconnected. |
 | 18 | Conversation persistence | Unified `Conversation` + `Turn` tables across all channels | Voice transcripts, SMS threads, web chat all write turns to one table keyed off Conversation. Substrate for future memory. |
 
 ## Notes

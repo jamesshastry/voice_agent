@@ -37,6 +37,8 @@ export interface Playbook<
   ResponsePayload extends ZodTypeAny = ZodTypeAny,
 > {
   kind: string;
+  /** Target kind accepted by this playbook. Enforced when the task is created. */
+  targetKind: 'person' | 'business';
   taskParamsSchema: TaskParams;
   targetParamsSchema: TargetParams;
   responseSchema: ResponsePayload;
@@ -46,6 +48,13 @@ export interface Playbook<
   outreachTools: readonly string[];
   /** Whether this playbook needs the credentials vault (Playbook may pass them into the prompt) */
   needsCredentials: boolean;
+  /** Optional cross-target validation after task parameters have been parsed. */
+  validateTargetCount?(taskParams: z.infer<TaskParams>, count: number): void;
+  /** Optional contextual validation after a response payload has been parsed. */
+  validateResponse?(
+    response: z.infer<ResponsePayload>,
+    taskParams: z.infer<TaskParams>,
+  ): void;
   /** Build the system prompt for the Outreach agent */
   buildOutreachPrompt(ctx: PlaybookContext): string;
   /** Optional: build the voicemail script (defaults to a generic one) */

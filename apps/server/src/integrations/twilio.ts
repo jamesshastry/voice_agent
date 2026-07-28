@@ -65,9 +65,8 @@ export function bridgeToMediaStream(attemptId: string): string {
 }
 
 /**
- * Inject DTMF digits into an in-progress call by updating its TwiML.
- * Note: this disconnects the active Stream temporarily — use sparingly.
- * v2 will switch to in-stream DTMF audio synthesis for seamless IVR navigation.
+ * Fallback DTMF path for calls without an active MediaBridge transport.
+ * MediaBridge normally sends in-band tones to preserve the live AI session.
  */
 export async function sendDtmfDigits(callSid: string, digits: string): Promise<void> {
   await twilioClient.calls(callSid).update({

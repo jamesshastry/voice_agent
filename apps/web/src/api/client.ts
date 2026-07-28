@@ -77,6 +77,7 @@ export interface Task {
   params: string;
   status: string;
   resultSummary: string | null;
+  resultStructured: string | null;
   createdAt: string;
   startedAt: string | null;
   completedAt: string | null;

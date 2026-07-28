@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { ToolDef } from './types.js';
 import { prisma } from '../db/client.js';
 import { emit } from '../orchestration/EventBus.js';
+import { getPlaybook } from '../playbooks/index.js';
 
 const schema = z.object({
   payload: z
@@ -17,10 +18,19 @@ export const recordResponse: ToolDef<typeof schema, { responseId: string }> = {
   schema,
   async execute({ payload, source }, ctx) {
     if (!ctx.taskTargetId) throw new Error('record_response requires taskTargetId in context');
+    const taskTarget = await prisma.taskTarget.findUnique({
+      where: { id: ctx.taskTargetId },
+      include: { task: true },
+    });
+    if (!taskTarget) throw new Error(`Task target not found: ${ctx.taskTargetId}`);
+    const playbook = getPlaybook(taskTarget.task.kind);
+    const validatedPayload = playbook.responseSchema.parse(payload);
+    const taskParams = playbook.taskParamsSchema.parse(JSON.parse(taskTarget.task.params));
+    playbook.validateResponse?.(validatedPayload, taskParams);
     const created = await prisma.response.create({
       data: {
         taskTargetId: ctx.taskTargetId,
-        payload: JSON.stringify(payload),
+        payload: JSON.stringify(validatedPayload),
         source,
       },
     });
