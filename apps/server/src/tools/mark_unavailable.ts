@@ -11,6 +11,12 @@ export const markUnavailable: ToolDef<typeof schema, { acknowledged: true }> = {
   name: 'mark_unavailable',
   description:
     'Mark this target as unavailable / opted-out. Use when they explicitly decline or say wrong number.',
+  parameters: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['reason'],
+    properties: { reason: { type: 'string' } },
+  },
   schema,
   async execute({ reason }, ctx) {
     if (!ctx.taskTargetId) throw new Error('mark_unavailable requires taskTargetId in context');

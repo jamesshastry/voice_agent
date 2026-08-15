@@ -20,6 +20,8 @@ export interface ToolContext {
 export interface ToolDef<S extends ZodTypeAny = ZodTypeAny, R = unknown> {
   name: string;
   description: string;
+  /** JSON Schema exposed to Realtime models for reliable tool arguments. */
+  parameters?: Record<string, unknown>;
   schema: S;
   execute(args: z.infer<S>, ctx: ToolContext): Promise<R>;
 }

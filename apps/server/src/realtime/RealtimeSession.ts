@@ -58,8 +58,7 @@ export class RealtimeSession {
       type: 'function' as const,
       name: t.name,
       description: t.description,
-      // In production, derive a JSON schema from t.schema (zod-to-json-schema)
-      parameters: { type: 'object', additionalProperties: true },
+      parameters: t.parameters ?? { type: 'object', additionalProperties: true },
     }));
 
     this.send({

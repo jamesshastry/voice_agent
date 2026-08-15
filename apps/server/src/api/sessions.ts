@@ -20,7 +20,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     const tools = getToolsByName(agent.tools).map((t) => ({
       name: t.name,
       description: t.description,
-      parameters: { type: 'object', additionalProperties: true },
+      parameters: t.parameters ?? { type: 'object', additionalProperties: true },
     }));
     const session = await createEphemeralRealtimeSession({
       systemPrompt: agent.buildSystemPrompt(),

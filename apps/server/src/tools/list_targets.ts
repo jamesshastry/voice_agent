@@ -18,6 +18,14 @@ type Result = Array<{
 export const listTargets: ToolDef<typeof schema, Result> = {
   name: 'list_targets',
   description: 'List the user’s targets (people / businesses) from the address book / directory.',
+  parameters: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      kind: { type: 'string', enum: ['person', 'business'] },
+      query: { type: 'string' },
+    },
+  },
   schema,
   async execute({ kind, query }, ctx) {
     const targets = await prisma.target.findMany({

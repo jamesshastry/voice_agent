@@ -15,6 +15,15 @@ export const recordResponse: ToolDef<typeof schema, { responseId: string }> = {
   name: 'record_response',
   description:
     'Record a structured response captured from the target. Use when the target has answered the ask.',
+  parameters: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['payload'],
+    properties: {
+      payload: { type: 'object', additionalProperties: true },
+      source: { type: 'string', enum: ['voice', 'sms'], default: 'voice' },
+    },
+  },
   schema,
   async execute({ payload, source }, ctx) {
     if (!ctx.taskTargetId) throw new Error('record_response requires taskTargetId in context');

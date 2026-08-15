@@ -14,6 +14,12 @@ export const sendDtmf: ToolDef<typeof schema, { acknowledged: true; sent: boolea
   name: 'send_dtmf',
   description:
     'Press keypad digits during a phone call (for IVR navigation). Use when the IVR says "press N for X".',
+  parameters: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['digits'],
+    properties: { digits: { type: 'string', pattern: '^[0-9*#]+$' } },
+  },
   schema,
   async execute({ digits }, ctx) {
     if (ctx.sendDtmf) {
