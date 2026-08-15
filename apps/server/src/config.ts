@@ -30,6 +30,10 @@ const schema = z.object({
   TWILIO_ACCOUNT_SID: z.string().min(1),
   TWILIO_AUTH_TOKEN: z.string().min(1),
   TWILIO_PHONE_NUMBER: z.string().regex(/^\+[1-9]\d{6,14}$/, 'must be E.164'),
+  TWILIO_VALIDATE_SIGNATURES: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((value) => value === 'true'),
 
   SEED_USER_NAME: z.string().min(1),
   SEED_USER_PHONE_E164: z.string().regex(/^\+[1-9]\d{6,14}$/, 'must be E.164'),

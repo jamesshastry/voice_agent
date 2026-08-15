@@ -7,8 +7,10 @@ import { requireUser } from './_helpers.js';
 import { nextAttemptOutcome } from '../state/attempt.js';
 import type { CallOutcome } from '../state/attempt.js';
 import { getPlaybook } from '../playbooks/index.js';
+import { validateTwilioWebhook } from './twilio-security.js';
 
 export const twilioVoiceRoutes: FastifyPluginAsync = async (app) => {
+  app.addHook('preValidation', validateTwilioWebhook);
   /** Twilio hits this when an outbound call is picked up. */
   app.post('/twilio/voice/answered', async (req, reply) => {
     const { attemptId } = req.query as { attemptId?: string };

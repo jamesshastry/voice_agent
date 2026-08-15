@@ -5,10 +5,12 @@ import { requireUser } from './_helpers.js';
 import { emit } from '../orchestration/EventBus.js';
 import { getPlaybook } from '../playbooks/index.js';
 import { config } from '../config.js';
+import { validateTwilioWebhook } from './twilio-security.js';
 
 const openai = new OpenAI({ apiKey: config.OPENAI_API_KEY });
 
 export const twilioSmsRoutes: FastifyPluginAsync = async (app) => {
+  app.addHook('preValidation', validateTwilioWebhook);
   /** Inbound SMS from a contact replying to our outreach. */
   app.post('/twilio/sms/inbound', async (req, reply) => {
     const body = req.body as { From?: string; Body?: string; MessageSid?: string };
