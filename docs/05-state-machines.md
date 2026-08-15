@@ -1,7 +1,8 @@
 # State machines
 
-All status transitions live in pure functions in `server/state/`. No
-direct `entity.status = "x"` writes elsewhere.
+Legal status transitions live in pure functions in `server/state/`.
+Orchestration, webhook, and tool modules persist the value those functions
+return.
 
 ## Task
 
@@ -43,7 +44,7 @@ direct `entity.status = "x"` writes elsewhere.
 | `RUNNING` | `AWAITING_RESPONSES` | All participants dispatched (calls placed or queued) |
 | `RUNNING` | `FAILED` | Fatal error (e.g., Twilio account down, OpenAI key invalid) |
 | `RUNNING` | `CANCELLED` | User cancels |
-| `AWAITING_RESPONSES` | `SUMMARIZING` | All participants `RESPONDED` or `UNREACHABLE`, OR `timeoutAt` reached |
+| `AWAITING_RESPONSES` | `SUMMARIZING` | All targets `RESPONDED`, `UNREACHABLE`, or `OPTED_OUT`, OR `timeoutAt` reached |
 | `AWAITING_RESPONSES` | `CANCELLED` | User cancels |
 | `SUMMARIZING` | `COMPLETED` | Summary written to DB |
 | `SUMMARIZING` | `FAILED` | Summarization call fails after retry |
@@ -51,7 +52,7 @@ direct `entity.status = "x"` writes elsewhere.
 Terminal states: `COMPLETED`, `FAILED`, `CANCELLED`. Once entered, no
 further transitions.
 
-## TaskParticipant
+## TaskTarget
 
 ```
                            ┌────────────┐
@@ -111,12 +112,13 @@ trying to reach them."
 
 | From | To | Trigger |
 |------|----|--------|
-| `IN_PROGRESS` | `COMPLETED` | Call ended with response captured (outreach agent ended the call) |
+| `IN_PROGRESS` | `COMPLETED` | The phone transport ended normally; TaskTarget success still requires a captured response |
 | `IN_PROGRESS` | `NO_ANSWER` | Twilio status webhook reports `no-answer` (rang out) |
 | `IN_PROGRESS` | `VOICEMAIL` | Twilio AMD reports `AnsweredBy=machine_start` |
 | `IN_PROGRESS` | `BUSY` | Twilio status webhook reports `busy` |
 | `IN_PROGRESS` | `FAILED` | Twilio status webhook reports `failed`, or MediaBridge error |
 | `IN_PROGRESS` | `DECLINED` | Outreach agent ended call after contact explicitly refused (or said "wrong number") |
+| `IN_PROGRESS` | `CANCELLED` | The operator cancelled the parent task while the call was active |
 
 All terminal. Each `CallAttempt` represents a single dial. Retries create
 new `CallAttempt` rows.
@@ -124,19 +126,19 @@ new `CallAttempt` rows.
 ## Why pure-function transitions
 
 ```typescript
-// server/state/participant.ts
-export type ParticipantStatus = 'PENDING' | 'CONTACTING' | 'RESPONDED' | 'UNREACHABLE' | 'OPTED_OUT';
-export type ParticipantEvent =
+// server/state/taskTarget.ts
+export type TaskTargetStatus = 'PENDING' | 'CONTACTING' | 'RESPONDED' | 'UNREACHABLE' | 'OPTED_OUT';
+export type TaskTargetEvent =
   | { type: 'dispatcher_picked_up' }
   | { type: 'response_recorded' }
   | { type: 'sms_reply_parsed' }
-  | { type: 'attempt_exhausted' }
+  | { type: 'attempts_exhausted' }
   | { type: 'opted_out' };
 
-export function nextParticipantStatus(
-  current: ParticipantStatus,
-  event: ParticipantEvent
-): ParticipantStatus {
+export function nextTaskTargetStatus(
+  current: TaskTargetStatus,
+  event: TaskTargetEvent
+): TaskTargetStatus {
   // pure switch — no DB, no side effects
 }
 ```
@@ -148,7 +150,7 @@ Benefits:
   silent no-ops
 - **DB-agnostic** — caller decides how/when to persist
 
-Anti-pattern this avoids: `participant.status = 'RESPONDED'` scattered
+Anti-pattern this avoids: hard-coded status strings scattered
 across Dispatcher, MediaBridge, SMS Parser, and the Twilio webhook
 handler. When the rules change ("only allow RESPONDED if at least one
 attempt was logged"), you'd have to find all the writes.

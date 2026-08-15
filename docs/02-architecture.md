@@ -11,13 +11,13 @@
    `EventEmitter` decouples Dispatcher from TaskWorker from Notifier.
    Anyone who cares can subscribe; nobody has to import everyone else.
 
-3. **Pure state machines for status transitions.** All Task / Participant /
-   CallAttempt status changes go through pure functions in `state/`. No
-   `task.status = "x"` writes scattered across modules.
+3. **Pure state machines for status transitions.** Task, TaskTarget, and
+   CallAttempt modules compute legal next states in `state/`; orchestration and
+   tool modules persist the returned value.
 
 4. **Interfaces over implementations where v2 will swap them.** The
-   `ScheduleQueue` interface is in-memory now, BullMQ later. Same for
-   notification transport, voicemail TTS, etc.
+   `ScheduleQueue` interface is in-memory now and can be replaced by BullMQ
+   later without changing playbooks.
 
 5. **Persistence-first.** Every meaningful event writes to Postgres before
    side effects fan out. If the server crashes mid-task, restart picks up
@@ -43,7 +43,7 @@
 │                                                                           │
 │   ┌─────────────────────────────────────────────────────────────────┐    │
 │   │  EDGE LAYER (Fastify)                                            │    │
-│   │   /api/contacts    /api/tasks    /api/events (SSE)               │    │
+│   │   /api/targets     /api/tasks    /api/events (SSE)                │    │
 │   │   /api/sessions/orchestrator  ← mints OpenAI ephemeral tokens    │    │
 │   │   /twilio/voice/*  /twilio/sms/*  ← Twilio webhooks               │    │
 │   │   ws://twilio/media-stream/:attemptId  ← Twilio Media Streams    │    │
@@ -57,8 +57,8 @@
 │   │   │  (talks to user)  │    │  (talks to       │                   │    │
 │   │   │                   │    │   group member)  │                   │    │
 │   │   │  Tools:           │    │  Tools:          │                   │    │
-│   │   │   propose_task    │    │   record_response│                   │    │
-│   │   │   list_contacts   │    │   mark_unavail   │                   │    │
+│   │   │   propose/create  │    │   record_response│                   │    │
+│   │   │   list_targets    │    │   mark_unavail   │                   │    │
 │   │   │   get_task_status │    │   confirm_cb     │                   │    │
 │   │   │   cancel_task     │    │   end_call       │                   │    │
 │   │   └────────┬──────────┘    └────────┬─────────┘                   │    │
@@ -87,7 +87,7 @@
 │   ┌─────────────────────────────────────────────────┼─────────────────┐    │
 │   │  PERSISTENCE                                    │                  │    │
 │   │   Prisma + Postgres                             │                  │    │
-│   │   contacts, tasks, participants, attempts,      │                  │    │
+│   │   targets, tasks, task targets, attempts,        │                  │    │
 │   │   messages, responses                           │                  │    │
 │   └─────────────────────────────────────────────────┼─────────────────┘    │
 │                                                     │                       │
@@ -142,12 +142,15 @@ trivially. Backend lives elsewhere (see Hosting).
 ### `server/api/` — Fastify routes
 
 - `POST /api/sessions/orchestrator` → mints ephemeral OpenAI Realtime token
-- `GET|POST|PUT|DELETE /api/contacts`
-- `GET /api/tasks`, `GET /api/tasks/:id` (read-only — Orchestrator agent
-  creates tasks via tools, not via direct REST)
+- `GET|POST|PUT|DELETE /api/targets`
+- `GET|POST /api/tasks`, `GET|DELETE /api/tasks/:id`
+- `POST /api/tasks/:id/targets/:taskTargetId/retry` → immediate manual retry
+- `POST /api/conversations`, `/api/conversations/:id/turns`, and
+  `/api/conversations/:id/end` → persist browser Realtime history
 - `GET /api/events` → SSE stream
 - Twilio webhooks:
   - `POST /twilio/voice/inbound` → entry point for any inbound call (→ Callback Router)
+  - `POST /twilio/voice/inbound/identify` → identifies callbacks from an alternate number
   - `POST /twilio/voice/answered` → outbound-call-picked-up handler
   - `POST /twilio/voice/status` → call lifecycle events
   - `POST /twilio/sms/inbound` → SMS replies from contacts
@@ -155,17 +158,18 @@ trivially. Backend lives elsewhere (see Hosting).
 - WebSocket:
   - `WS /twilio/media-stream/:attemptId` → Twilio Media Streams ingress,
     bridges to OpenAI Realtime
+  - `WS /twilio/orchestrator-stream/:conversationId` → operator phone ingress
 
 ### `server/agents/` — agent registry
 
 - `index.ts` — registry: `getAgent(name): AgentDef`
-- `orchestrator.ts` — talks to the user (web/inbound phone). Tools:
-  `propose_task` (pre-fills form, never finalizes), `list_targets`,
-  `get_task_status`, `cancel_task`
+- `orchestrator.ts` — talks to the user (web/inbound phone). The web agent uses
+  `propose_task` to pre-fill a draft. The phone agent uses `create_task` only
+  after reading back the complete plan and receiving explicit confirmation.
+  Both also use `list_targets`, `get_task_status`, and `cancel_task`.
 - `outreach.ts` — talks to a target (person or business). System prompt
   is **built from a playbook** (see `server/playbooks/`). Tools come
   from `playbook.tools` declaration.
-- `voicemail.ts` — short text used to generate the per-task voicemail TTS
 
 Agents are personas with prompts and tool ACLs. They do NOT contain
 domain logic — that lives in playbooks.
@@ -199,8 +203,8 @@ Adding a new task kind = one new file in this folder. Runtime modules
 
 - `index.ts` — registry: `getTool(name): ToolDef`
 - Per-tool files: `record_response.ts`, `mark_unavailable.ts`,
-  `send_dtmf.ts` (IVR), `confirm_callback_time.ts`, `end_call.ts`,
-  `propose_task.ts`, `list_targets.ts`, `get_task_status.ts`,
+  `send_dtmf.ts` (IVR), `end_call.ts`, `propose_task.ts`,
+  `create_task.ts`, `list_targets.ts`, `get_task_status.ts`, and
   `cancel_task.ts`
 
 Each tool exports `{ name, schema, execute(args, ctx) }`. Agents
@@ -278,31 +282,30 @@ templates, failure injection, compliance checks, and decision-grade reports. See
 - **`CallbackRouter`** — when an inbound call hits Twilio, looks up:
   which target by phone, which open TaskTarget, what playbook context
   to restore in the new outreach session.
-- **`ScheduleQueue`** — in-process scheduler (Map of timeout IDs by
-  attempt ID) for retries and timeouts. v2 → BullMQ + Redis.
-- **`Notifier`** — when a task reaches a terminal state, calls
-  `playbook.summarize(...)` then calls/SMSes the user with the result.
+- **`ScheduleQueue`** — in-process scheduler keyed by TaskTarget for retries.
+  v2 → BullMQ + Redis.
+- **`Notifier`** — after TaskWorker writes the playbook summary and emits a
+  terminal event, calls and SMSes the user with the result.
 - **`EventBus`** — Node `EventEmitter`. Decouples modules.
 
 ### `server/db/` — Prisma client + repositories
 
 - `schema.prisma` — see [03-data-model.md](./03-data-model.md)
-- Per-entity repos for typed access (`contacts.ts`, `tasks.ts`, etc.)
+- Focused repositories for credentials plus Prisma access in orchestration and API modules
 
 ### `server/state/` — pure state-machine functions
 
 - `task.ts` — Task transitions
-- `participant.ts` — TaskParticipant transitions
+- `taskTarget.ts` — TaskTarget transitions
 - `attempt.ts` — CallAttempt transitions
 
-Each exports `canTransition(from, to)` and `transition(entity, event)`
-returning the new state. No DB writes — caller persists.
+Each exports a pure `next*Status(current, event)` function returning the new
+state. No DB writes — the caller persists.
 
 ### `server/integrations/` — external service clients
 
 - `twilio.ts` — wrapper around Twilio SDK (place call, send SMS, generate TwiML)
-- `openai.ts` — REST helpers (ephemeral session tokens, completions for
-  non-realtime tasks like voicemail script generation and SMS reply parsing)
+- `openai.ts` — REST helper for ephemeral browser Realtime sessions
 
 ## Repo layout
 
@@ -312,6 +315,8 @@ voice_agent/
 ├── tsconfig.base.json
 ├── .gitignore
 ├── .env.example
+├── Dockerfile                    # Fly server image
+├── fly.toml                      # Fly runtime and release migration
 ├── apps/
 │   ├── web/                     # Vite + React frontend (Vercel-deployable)
 │   │   ├── src/

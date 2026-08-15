@@ -9,11 +9,11 @@ Record of locked-in choices and the reasoning. Revisit when assumptions change.
 | 1 | Per-contact retry policy | 3 attempts, 2h backoff; voicemail + SMS after 1st miss | Matches normal human follow-up cadence; doesn't feel spammy; gives contacts SMS as an escape hatch from voice |
 | 2 | Task timeout | 24 hours, then summarize with partial data | Covers typical "ask in evening, want answer by morning" use; configurable per task later |
 | 3 | Call recording | Transcript only, no audio | Realtime gives transcripts for free; recording audio triggers two-party consent law in CA + several other states |
-| 4 | Voicemail script | Per-task, pre-generated TTS once when task starts | One TTS call, reused for every voicemail in that task. Cheaper and consistent. |
+| 4 | Voicemail script | Per-task playbook text rendered with Twilio `<Say>` | Keeps voicemail delivery reliable without hosting generated audio. The same task-aware script is used on each attempt. |
 | 5 | Voice persona | `marin` | Friendly, neutral. Trivial to swap. |
 | 6 | Concurrency | Parallel calls, no cap | v1 contact lists are small (≤5). When this grows, add a semaphore (max N concurrent Realtime sessions); v2 problem. |
 | 7 | Task creation entry point | UI form is primary; voice can pre-fill | Form is unambiguous and easy to edit; voice agent disambiguating names is failure-prone. Voice augments rather than replaces. |
-| 8 | Address book | Persistent, managed via dedicated UI | Tasks pick contacts from the book. Inline-added contacts can be saved. Avoids re-typing for repeat groups. |
+| 8 | Address book | Persistent, managed via dedicated People and Businesses screens | Tasks pick saved contacts from the book. Avoids re-typing for repeat groups and keeps edits in one predictable place. |
 | 9 | Per-participant ask | Free text, one ask per participant | Maximally flexible; agent interprets naturally. Structured templates (yes/no, date-pick) are a v2 ergonomics win, not needed yet. |
 | 10 | WhatsApp | Not in v1 | Investigated and rejected: WhatsApp Business API is 1:1 only (no group posting), unofficial libraries violate ToS. SMS is the messaging fallback. |
 | 11 | v1 task kinds | `group_coordination` + `doctor_appointment` + `automotive_service` | The original two kinds exercise multi-target and deep single-target playbooks. Automotive service extends the registry with multi-business quote comparison, bounded booking, and explicit approval limits. |

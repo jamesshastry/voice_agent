@@ -12,7 +12,7 @@
 | `CallAttempt` | One phone-call event. Multiple attempts per TaskTarget. |
 | `Message` | One SMS event (in or out). Person targets only. |
 | `Response` | Structured outcome captured from a target. Schema driven by playbook. |
-| `Conversation` | Unified history container. One per CallAttempt (or per inbound channel session). Substrate for memory. |
+| `Conversation` | Unified history container owned by a user. One per CallAttempt (or per inbound channel session). Substrate for memory. |
 | `Turn` | One utterance within a Conversation. From `user` (the human on the other end), `agent` (us), or `system` (e.g., DTMF press, hold detected). |
 
 Why `Response` is separate from `CallAttempt` / `Message` / `Turn`:
@@ -126,6 +126,7 @@ model User {
   credentials UserCredentials?
   targets     Target[]
   tasks       Task[]
+  conversations Conversation[]
 }
 
 model UserCredentials {
@@ -267,6 +268,7 @@ enum CallOutcome {
   BUSY
   FAILED
   DECLINED
+  CANCELLED
 }
 
 // -----------------------------------------------------------------------
@@ -305,11 +307,13 @@ model Response {
 
 model Conversation {
   id             String        @id @default(cuid())
+  userId         String?       // direct owner for operator sessions without a TaskTarget
   taskTargetId   String?       // nullable: web orchestrator chats have no taskTarget yet
   channel        String        // "voice_outbound" | "voice_inbound" | "web_realtime" | "sms"
   startedAt      DateTime      @default(now())
   endedAt        DateTime?
 
+  user           User?         @relation(fields: [userId], references: [id], onDelete: Cascade)
   taskTarget     TaskTarget?   @relation(fields: [taskTargetId], references: [id], onDelete: SetNull)
   turns          Turn[]
   callAttempts   CallAttempt[]
@@ -320,7 +324,7 @@ model Turn {
   conversationId  String
   role            String       // "user" | "agent" | "system"
   text            String?      // transcript text (or null if pure tool call)
-  toolCall        Json?        // { name, args, result } when agent invokes a tool
+  toolCall        Json?        // { name, args } when agent invokes a tool
   at              DateTime     @default(now())
 
   conversation    Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
@@ -368,11 +372,11 @@ model Turn {
     earliestAvailability?, approvalRequired, approvalReason?, notes? }`
 - **`Conversation.taskTargetId`** — nullable on purpose. Web Orchestrator
   conversations (the user dictating a task to the browser-side agent)
-  have no TaskTarget — they're pre-task. Once the user submits the
-  form, the resulting Task's CallAttempts get fresh Conversations.
+  have no TaskTarget — they're pre-task. Voice outreach and SMS threads attach
+  to the relevant TaskTarget.
 - **`Turn.role = "system"`** — for non-utterance events worth logging in
-  the conversation timeline: `dtmf_pressed`, `hold_detected`,
-  `connected_to_human`, `voicemail_detected`. Visible to memory
+  the conversation timeline, principally agent tool calls such as
+  `send_dtmf`, `record_response`, and `propose_task`. Visible to memory
   queries and dashboard UI.
 
 ## Migration policy

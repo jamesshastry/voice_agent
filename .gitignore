@@ -28,6 +28,9 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
+# agent tooling markers
+.claude/internet-mode-used_DO_NOT_REMOVE_MANUALLY_SECURITY_RISK
+
 # editor / OS
 .DS_Store
 .idea/

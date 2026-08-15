@@ -20,7 +20,7 @@ You          Browser     Server      Orchestrator    DB        TaskWorker
  │   Mike, Alex sometime in June"        │            │           │
  ├────────audio stream──────────────────▶│            │           │
  │             │                         │            │           │
- │             │                         │ tool: list_contacts    │
+ │             │                         │ tool: list_targets     │
  │             │                         ├───────────▶│           │
  │             │                         │◀───────────┤           │
  │             │                         │  [Sarah, Mike, Alex]   │
@@ -55,7 +55,7 @@ Notes:
 - Browser uses OpenAI Realtime's **WebRTC** mode → direct browser-to-OpenAI
   audio, bypassing the MediaBridge entirely. Server only mints the token
   and provides tool definitions.
-- Tool calls (`list_contacts`, `propose_task`) are routed through the server
+- Tool calls (`list_targets`, `propose_task`) are routed through the server
   via the OpenAI tools spec — agent decides to call, OpenAI tells server,
 - server validates and returns proposed form data. The user still submits the
   final task through the normal form/API path.
@@ -68,7 +68,7 @@ TaskWorker   Dispatcher   Twilio API   Sarah's    /twilio/    MediaBridge   Open
     │           │             │           │          │           │            │           │
     │ next      │             │           │          │           │            │           │
     │ pending   │             │           │          │           │            │           │
-    │ participant           │           │          │           │            │           │
+    │ target    │             │           │          │           │            │           │
     ├──────────▶│             │           │          │           │            │           │
     │           │ create CallAttempt                                                       │
     │           ├──────────────────────────────────────────────────────────────────────▶  │
@@ -104,6 +104,10 @@ TaskWorker   Dispatcher   Twilio API   Sarah's    /twilio/    MediaBridge   Open
     │           │             │           │          │           │◀───────────┤           │
     │           │             │           │          │           │ save Response          │
     │           │             │           │          │           ├───────────────────────▶│
+    │           │             │           │          │           │ TaskTarget = RESPONDED  │
+    │           │             │           │          │           ├───────────────────────▶│
+    │           │ EventBus.emit('taskTarget.responded')                                  │
+    │◀──────────┤             │           │          │           │            │           │
     │           │             │           │          │           │ tool: end_call         │
     │           │             │           │          │           │◀───────────┤           │
     │           │             │           │          │           │ close Twilio stream    │
@@ -112,11 +116,7 @@ TaskWorker   Dispatcher   Twilio API   Sarah's    /twilio/    MediaBridge   Open
     │           │             ├─────────────────────▶│           │            │           │
     │           │             │           │          │ update CallAttempt outcome=COMPLETED│
     │           │             │           │          ├──────────────────────────────────▶ │
-    │           │             │           │          │ Participant.status = RESPONDED    │
-    │           │             │           │          ├──────────────────────────────────▶ │
-    │           │             │           │          │           │            │           │
-    │           │ EventBus.emit('participant.responded')                                  │
-    │◀──────────┤             │           │          │           │            │           │
+    │           │             │           │          │ emit callAttempt.ended for UI     │
     │ (re-eval task: any pending? if no → SUMMARIZING)                                    │
 ```
 
@@ -131,8 +131,7 @@ status webhook
      │                │ update CallAttempt(outcome=VOICEMAIL)       │
      │                ├──────────────────────────────────────────▶  │
      │                │                  │              │           │
-     │                │ POST /Calls with TwiML <Play>voicemail.mp3</Play>
-     │                │     (pre-generated per-task)                │
+     │                │ return TwiML <Say> with playbook voicemail text
      │                │ — leaves the message —                      │
      │                │                  │              │           │
      │                │ POST /Messages   │              │           │
@@ -144,7 +143,7 @@ status webhook
      │                │                  │              │           │
      │                │ schedule retry +2h │            │           │
      │                ├─────────────────▶│              │           │
-     │                │ increment Participant.attemptCount          │
+     │                │ increment TaskTarget.attemptCount           │
      │                ├──────────────────────────────────────────▶  │
 
 (2 hours later)
@@ -152,7 +151,7 @@ status webhook
 ScheduleQueue   Dispatcher         (back to flow B)
      │ fire        │
      ├────────────▶│
-     │             │ if attemptCount >= 3: Participant.status = UNREACHABLE
+     │             │ if attemptCount >= 3: TaskTarget.status = UNREACHABLE
      │             │ else: place call again (flow B from top)
 ```
 
@@ -199,9 +198,9 @@ Sarah     Twilio       /twilio/voice/   CallbackRouter    DB         MediaBridge
 Edge cases the router must handle:
 - **No matching task** — route to a generic "this number doesn't accept
   inbound calls outside an active task" TwiML
-- **Multiple matching tasks** — pick the most recently active and inform
-  the caller ("Are you calling about the Tahoe trip or the dinner planning?")
-- **Contact not in DB** — voicemail prompt asking them to identify themselves
+- **Multiple matching tasks** — ask the caller to choose by keypad or task title
+- **Contact not recognized by number** — ask for a full name and continue only
+  when it uniquely matches a saved contact with an active task
 
 ## E. Inbound SMS reply
 
@@ -229,10 +228,10 @@ Sarah's      /twilio/sms/      SMS Parser    OpenAI         DB         EventBus
     │             │                 ├──────────────────────▶  │            │
     │             │                 │ INSERT Response (source=sms)         │
     │             │                 ├──────────────────────▶  │            │
-    │             │                 │ Participant.status = RESPONDED       │
+    │             │                 │ TaskTarget.status = RESPONDED        │
     │             │                 ├──────────────────────▶  │            │
     │             │                 │            │            │            │
-    │             │                 │ emit('participant.responded')        │
+    │             │                 │ emit('taskTarget.responded')         │
     │             │                 ├──────────────────────────────────▶   │
 ```
 
