@@ -4,7 +4,7 @@
  * - No voicemail (we want a human; voicemail is dead-end for booking).
  * - On no-answer: retry during business hours window.
  *
- * v1 stub: most logic lives in OutreachDispatcher.
+ * Policy is kept separate from the dispatcher so retry behavior stays explicit.
  */
 
 export const BUSINESS_RETRY_POLICY = {

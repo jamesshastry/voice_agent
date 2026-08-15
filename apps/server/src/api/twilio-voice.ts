@@ -8,6 +8,7 @@ import { nextAttemptOutcome } from '../state/attempt.js';
 import type { CallOutcome } from '../state/attempt.js';
 import { getPlaybook } from '../playbooks/index.js';
 import { validateTwilioWebhook } from './twilio-security.js';
+import { emit } from '../orchestration/EventBus.js';
 
 export const twilioVoiceRoutes: FastifyPluginAsync = async (app) => {
   app.addHook('preValidation', validateTwilioWebhook);
@@ -90,12 +91,15 @@ export const twilioVoiceRoutes: FastifyPluginAsync = async (app) => {
     }
 
     if (nextOutcome) {
-      await prisma.callAttempt.update({
-        where: { id: attemptId },
+      const updated = await prisma.callAttempt.updateMany({
+        where: { id: attemptId, outcome: 'IN_PROGRESS' },
         data: { outcome: nextOutcome, endedAt: new Date() },
       });
       // Route to dispatcher for retry/voicemail/give-up logic
-      await dispatcher.handleAttemptEnded(attempt.taskTargetId, nextOutcome);
+      if (updated.count > 0) {
+        emit({ type: 'callAttempt.ended', callAttemptId: attemptId, outcome: nextOutcome });
+        await dispatcher.handleAttemptEnded(attempt.taskTargetId, nextOutcome);
+      }
     }
     return reply.status(200).send();
   });
@@ -118,14 +122,19 @@ async function voicemailTwiml(attemptId: string): Promise<string> {
     task: attempt.taskTarget.task,
   });
 
-  const nextOutcome = nextAttemptOutcome(attempt.outcome as CallOutcome, {
-    type: 'amd_machine_detected',
-  });
-  await prisma.callAttempt.update({
-    where: { id: attemptId },
-    data: { outcome: nextOutcome, endedAt: new Date() },
-  });
-  await dispatcher.handleAttemptEnded(attempt.taskTargetId, nextOutcome);
+  if (attempt.outcome === 'IN_PROGRESS') {
+    const nextOutcome = nextAttemptOutcome(attempt.outcome as CallOutcome, {
+      type: 'amd_machine_detected',
+    });
+    const updated = await prisma.callAttempt.updateMany({
+      where: { id: attemptId, outcome: 'IN_PROGRESS' },
+      data: { outcome: nextOutcome, endedAt: new Date() },
+    });
+    if (updated.count > 0) {
+      emit({ type: 'callAttempt.ended', callAttemptId: attemptId, outcome: nextOutcome });
+      await dispatcher.handleAttemptEnded(attempt.taskTargetId, nextOutcome);
+    }
+  }
 
   if (!script) return `<Response><Hangup/></Response>`;
   return `<?xml version="1.0" encoding="UTF-8"?>

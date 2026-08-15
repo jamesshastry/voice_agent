@@ -35,6 +35,10 @@ export async function placeNotificationCall(opts: { to: string; taskId: string }
   return { sid: call.sid };
 }
 
+export async function cancelCall(callSid: string): Promise<void> {
+  await twilioClient.calls(callSid).update({ status: 'completed' });
+}
+
 export interface SendSmsOpts {
   to: string; // E.164
   body: string;

@@ -1,8 +1,6 @@
 import { z } from 'zod';
 import type { ToolDef } from './types.js';
-import { prisma } from '../db/client.js';
-import { nextTaskStatus } from '../state/task.js';
-import type { TaskStatus } from '../state/task.js';
+import { cancelTaskForUser } from '../tasks/service.js';
 
 const schema = z.object({
   taskId: z.string(),
@@ -20,13 +18,7 @@ export const cancelTask: ToolDef<typeof schema, { cancelled: true }> = {
   },
   schema,
   async execute({ taskId }, ctx) {
-    const task = await prisma.task.findFirst({ where: { id: taskId, userId: ctx.userId } });
-    if (!task) throw new Error(`Task not found: ${taskId}`);
-    const next = nextTaskStatus(task.status as TaskStatus, { type: 'user_cancelled' });
-    await prisma.task.update({
-      where: { id: taskId },
-      data: { status: next, completedAt: new Date() },
-    });
+    await cancelTaskForUser(ctx.userId, taskId);
     return { cancelled: true };
   },
 };

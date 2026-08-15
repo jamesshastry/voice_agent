@@ -3,6 +3,9 @@ import type { ToolDef } from './types.js';
 import { prisma } from '../db/client.js';
 import { emit } from '../orchestration/EventBus.js';
 import { getPlaybook } from '../playbooks/index.js';
+import { nextTaskTargetStatus } from '../state/taskTarget.js';
+import type { TaskTargetStatus } from '../state/taskTarget.js';
+import { nextAttemptOutcome } from '../state/attempt.js';
 
 const schema = z.object({
   payload: z
@@ -43,16 +46,22 @@ export const recordResponse: ToolDef<typeof schema, { responseId: string }> = {
         source,
       },
     });
+    const nextStatus = nextTaskTargetStatus(taskTarget.status as TaskTargetStatus, {
+      type: 'response_recorded',
+    });
     await prisma.taskTarget.updateMany({
       where: {
         id: ctx.taskTargetId,
         status: { notIn: ['RESPONDED', 'UNREACHABLE', 'OPTED_OUT'] },
       },
-      data: { status: 'RESPONDED', lastActionAt: new Date() },
+      data: { status: nextStatus, lastActionAt: new Date() },
     });
     await prisma.callAttempt.updateMany({
       where: { taskTargetId: ctx.taskTargetId, outcome: 'IN_PROGRESS' },
-      data: { outcome: 'COMPLETED', endedAt: new Date() },
+      data: {
+        outcome: nextAttemptOutcome('IN_PROGRESS', { type: 'call_completed_with_response' }),
+        endedAt: new Date(),
+      },
     });
     emit({ type: 'taskTarget.responded', taskTargetId: ctx.taskTargetId });
     return { responseId: created.id };

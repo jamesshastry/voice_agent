@@ -114,7 +114,7 @@ model CallAttempt {
   taskTargetId   String
   direction      String    // "outbound" | "inbound"
   twilioCallSid  String?   @unique
-  outcome        String    @default("IN_PROGRESS") // IN_PROGRESS|COMPLETED|NO_ANSWER|VOICEMAIL|BUSY|FAILED|DECLINED
+  outcome        String    @default("IN_PROGRESS") // IN_PROGRESS|COMPLETED|NO_ANSWER|VOICEMAIL|BUSY|FAILED|DECLINED|CANCELLED
   startedAt      DateTime  @default(now())
   endedAt        DateTime?
   conversationId String?

@@ -9,13 +9,15 @@ export type CallOutcome =
   | 'VOICEMAIL'
   | 'BUSY'
   | 'FAILED'
-  | 'DECLINED';
+  | 'DECLINED'
+  | 'CANCELLED';
 
 export type CallAttemptEvent =
   | { type: 'call_completed_with_response' }
   | { type: 'twilio_status'; status: 'no-answer' | 'busy' | 'failed' | 'completed' }
   | { type: 'amd_machine_detected' }
-  | { type: 'declined_by_target' };
+  | { type: 'declined_by_target' }
+  | { type: 'cancelled_by_user' };
 
 const TERMINAL: ReadonlySet<CallOutcome> = new Set([
   'COMPLETED',
@@ -24,6 +26,7 @@ const TERMINAL: ReadonlySet<CallOutcome> = new Set([
   'BUSY',
   'FAILED',
   'DECLINED',
+  'CANCELLED',
 ]);
 
 export function isTerminalAttemptOutcome(o: CallOutcome): boolean {
@@ -46,6 +49,8 @@ export function nextAttemptOutcome(current: CallOutcome, event: CallAttemptEvent
       return 'VOICEMAIL';
     case 'declined_by_target':
       return 'DECLINED';
+    case 'cancelled_by_user':
+      return 'CANCELLED';
     case 'twilio_status':
       switch (event.status) {
         case 'no-answer':

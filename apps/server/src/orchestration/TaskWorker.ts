@@ -57,10 +57,11 @@ async function processNewTask(taskId: string): Promise<void> {
   if (!task || task.status !== 'PENDING') return;
 
   const next = nextTaskStatus(task.status as TaskStatus, { type: 'worker_picked_up' });
-  await prisma.task.update({
-    where: { id: taskId },
+  const pickedUp = await prisma.task.updateMany({
+    where: { id: taskId, status: 'PENDING' },
     data: { status: next, startedAt: new Date() },
   });
+  if (pickedUp.count === 0) return;
 
   // Dispatch each target
   const targets = await prisma.taskTarget.findMany({ where: { taskId } });
@@ -88,10 +89,13 @@ async function reevaluateTask(taskId: string): Promise<void> {
   );
   if (!allSettled) return;
 
-  await summarize(taskId);
+  await summarize(taskId, 'all_targets_settled');
 }
 
-async function summarize(taskId: string): Promise<void> {
+async function summarize(
+  taskId: string,
+  trigger: 'all_targets_settled' | 'timeout_reached',
+): Promise<void> {
   const task = await prisma.task.findUnique({
     where: { id: taskId },
     include: {
@@ -103,12 +107,14 @@ async function summarize(taskId: string): Promise<void> {
 
   const playbook = getPlaybook(task.kind);
 
-  await prisma.task.update({
-    where: { id: taskId },
+  const summarizingStatus = nextTaskStatus(task.status as TaskStatus, { type: trigger });
+  const transitioned = await prisma.task.updateMany({
+    where: { id: taskId, status: task.status },
     data: {
-      status: nextTaskStatus(task.status as TaskStatus, { type: 'all_targets_settled' }),
+      status: summarizingStatus,
     },
   });
+  if (transitioned.count === 0) return;
 
   try {
     const result = await playbook.summarize({
@@ -125,7 +131,7 @@ async function summarize(taskId: string): Promise<void> {
     await prisma.task.update({
       where: { id: taskId },
       data: {
-        status: 'COMPLETED',
+        status: nextTaskStatus('SUMMARIZING', { type: 'summary_written' }),
         resultSummary: result.summary,
         resultStructured: JSON.stringify(result.structured),
         completedAt: new Date(),
@@ -135,7 +141,10 @@ async function summarize(taskId: string): Promise<void> {
   } catch (err) {
     await prisma.task.update({
       where: { id: taskId },
-      data: { status: 'FAILED', completedAt: new Date() },
+      data: {
+        status: nextTaskStatus('SUMMARIZING', { type: 'fatal_error' }),
+        completedAt: new Date(),
+      },
     });
     emit({ type: 'task.failed', taskId, error: String(err) });
   }
@@ -151,5 +160,5 @@ async function sweep(): Promise<void> {
     where: { status: 'AWAITING_RESPONSES', timeoutAt: { lte: new Date() } },
     take: 5,
   });
-  for (const t of expired) await summarize(t.id);
+  for (const t of expired) await summarize(t.id, 'timeout_reached');
 }

@@ -1,4 +1,5 @@
 import { prisma } from '../db/client.js';
+import { emit } from './EventBus.js';
 
 /**
  * When an inbound call arrives at the Twilio number, decide which task
@@ -100,6 +101,13 @@ async function createInboundAttempt(
   taskTargetId: string,
   callSid?: string,
 ): Promise<CallbackRouteResult> {
+  if (callSid) {
+    const existing = await prisma.callAttempt.findUnique({ where: { twilioCallSid: callSid } });
+    if (existing) {
+      const { bridgeToMediaStream } = await import('../integrations/twilio.js');
+      return { twiml: bridgeToMediaStream(existing.id), attemptId: existing.id };
+    }
+  }
   const attempt = await prisma.callAttempt.create({
     data: {
       taskTargetId,
@@ -108,6 +116,11 @@ async function createInboundAttempt(
       twilioCallSid: callSid || null,
     },
   });
+  await prisma.taskTarget.update({
+    where: { id: taskTargetId },
+    data: { lastActionAt: new Date() },
+  });
+  emit({ type: 'callAttempt.started', callAttemptId: attempt.id, taskTargetId });
 
   // Reuse the bridge TwiML from twilio integration
   const { bridgeToMediaStream } = await import('../integrations/twilio.js');

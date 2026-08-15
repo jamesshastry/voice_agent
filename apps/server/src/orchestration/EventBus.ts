@@ -17,6 +17,7 @@ export type AppEvent =
   | { type: 'callAttempt.started'; callAttemptId: string; taskTargetId: string }
   | { type: 'callAttempt.ended'; callAttemptId: string; outcome: string }
   | { type: 'message.sent'; messageId: string }
+  | { type: 'message.updated'; messageId: string }
   | { type: 'message.received'; messageId: string };
 
 class TypedBus extends EventEmitter {

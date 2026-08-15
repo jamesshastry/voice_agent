@@ -3,8 +3,7 @@
  * - Voice call first; if no answer → voicemail + SMS, retry in 2h.
  * - SMS replies are parsed via GPT-4 into Response payloads.
  *
- * v1 stub: most logic lives in OutreachDispatcher. This file currently
- * only exports policy constants. Will grow as the dispatcher refactors.
+ * Policy is kept separate from the dispatcher so retry behavior stays explicit.
  */
 
 export const PERSON_RETRY_POLICY = {

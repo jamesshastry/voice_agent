@@ -25,9 +25,11 @@ export const eventRoutes: FastifyPluginAsync = async (app) => {
         'taskTarget.dispatched',
         'taskTarget.responded',
         'taskTarget.unreachable',
+        'taskTarget.optedOut',
         'callAttempt.started',
         'callAttempt.ended',
         'message.sent',
+        'message.updated',
         'message.received',
       ] satisfies AppEvent['type'][]
     ).map((type) =>

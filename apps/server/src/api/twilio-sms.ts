@@ -6,6 +6,8 @@ import { emit } from '../orchestration/EventBus.js';
 import { getPlaybook } from '../playbooks/index.js';
 import { config } from '../config.js';
 import { validateTwilioWebhook } from './twilio-security.js';
+import { nextTaskTargetStatus } from '../state/taskTarget.js';
+import type { TaskTargetStatus } from '../state/taskTarget.js';
 
 const openai = new OpenAI({ apiKey: config.OPENAI_API_KEY });
 
@@ -18,6 +20,11 @@ export const twilioSmsRoutes: FastifyPluginAsync = async (app) => {
     const messageBody = body.Body ?? '';
     const sid = body.MessageSid;
     const user = await requireUser();
+
+    if (sid) {
+      const existing = await prisma.message.findUnique({ where: { twilioMsgSid: sid } });
+      if (existing) return reply.type('text/xml').send(`<Response/>`);
+    }
 
     const target = await prisma.target.findFirst({
       where: { userId: user.id, phoneE164: fromE164 },
@@ -46,11 +53,18 @@ export const twilioSmsRoutes: FastifyPluginAsync = async (app) => {
     emit({ type: 'message.received', messageId: created.id });
 
     if (isOptOut(messageBody)) {
+      if (tt.status !== 'CONTACTING') {
+        return reply.type('text/xml').send(`<Response/>`);
+      }
+      const status = nextTaskTargetStatus(tt.status as TaskTargetStatus, { type: 'opted_out' });
       await prisma.taskTarget.update({
         where: { id: tt.id },
-        data: { status: 'OPTED_OUT', lastActionAt: new Date() },
+        data: { status, lastActionAt: new Date() },
       });
       emit({ type: 'taskTarget.optedOut', taskTargetId: tt.id });
+      return reply.type('text/xml').send(`<Response/>`);
+    }
+    if (tt.status === 'OPTED_OUT' || tt.status === 'UNREACHABLE') {
       return reply.type('text/xml').send(`<Response/>`);
     }
 
@@ -63,9 +77,13 @@ export const twilioSmsRoutes: FastifyPluginAsync = async (app) => {
           source: 'sms',
         },
       });
+      const currentStatus = tt.status as TaskTargetStatus;
+      const status = currentStatus === 'RESPONDED'
+        ? currentStatus
+        : nextTaskTargetStatus(currentStatus, { type: 'sms_reply_parsed' });
       await prisma.taskTarget.update({
         where: { id: tt.id },
-        data: { status: 'RESPONDED', lastActionAt: new Date() },
+        data: { status, lastActionAt: new Date() },
       });
       emit({ type: 'taskTarget.responded', taskTargetId: tt.id });
     } catch (err) {
@@ -79,10 +97,15 @@ export const twilioSmsRoutes: FastifyPluginAsync = async (app) => {
   app.post('/twilio/sms/status', async (req, reply) => {
     const body = req.body as { MessageSid?: string; MessageStatus?: string };
     if (body.MessageSid && body.MessageStatus) {
+      const message = await prisma.message.findUnique({
+        where: { twilioMsgSid: body.MessageSid },
+        select: { id: true },
+      });
       await prisma.message.updateMany({
         where: { twilioMsgSid: body.MessageSid },
         data: { status: body.MessageStatus },
       });
+      if (message) emit({ type: 'message.updated', messageId: message.id });
     }
     return reply.status(200).send();
   });

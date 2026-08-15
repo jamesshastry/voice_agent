@@ -2,34 +2,15 @@ import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { prisma } from '../db/client.js';
 import { requireUser } from './_helpers.js';
-import { getPlaybook, listPlaybookKinds } from '../playbooks/index.js';
-import { emit } from '../orchestration/EventBus.js';
-
-const taskCreateSchema = z.object({
-  kind: z.string().refine((k) => listPlaybookKinds().includes(k), 'unknown task kind'),
-  title: z.string().min(1),
-  context: z.string(),
-  params: z.record(z.unknown()),
-  targets: z
-    .array(
-      z.object({
-        targetId: z.string(),
-        playbookParams: z.record(z.unknown()),
-      }),
-    )
-    .min(1)
-    .refine(
-      (targets) => new Set(targets.map((target) => target.targetId)).size === targets.length,
-      'duplicate targets are not allowed',
-    ),
-});
+import { cancelTaskForUser, createTaskForUser, TaskServiceError } from '../tasks/service.js';
+import { dispatcher } from '../orchestration/OutreachDispatcher.js';
 
 export const taskRoutes: FastifyPluginAsync = async (app) => {
   app.get('/api/tasks', async (req) => {
     const user = await requireUser();
-    const status = (req.query as { status?: string }).status;
+    const { status, kind } = req.query as { status?: string; kind?: string };
     return prisma.task.findMany({
-      where: { userId: user.id, ...(status ? { status } : {}) },
+      where: { userId: user.id, ...(status ? { status } : {}), ...(kind ? { kind } : {}) },
       include: { targets: { include: { target: true } } },
       orderBy: { createdAt: 'desc' },
     });
@@ -42,7 +23,16 @@ export const taskRoutes: FastifyPluginAsync = async (app) => {
       where: { id, userId: user.id },
       include: {
         targets: {
-          include: { target: true, attempts: true, messages: true, responses: true },
+          include: {
+            target: true,
+            attempts: { orderBy: { startedAt: 'asc' } },
+            messages: { orderBy: { createdAt: 'asc' } },
+            responses: { orderBy: { capturedAt: 'asc' } },
+            conversations: {
+              orderBy: { startedAt: 'asc' },
+              include: { turns: { orderBy: { at: 'asc' } } },
+            },
+          },
         },
       },
     });
@@ -52,67 +42,47 @@ export const taskRoutes: FastifyPluginAsync = async (app) => {
 
   app.post('/api/tasks', async (req, reply) => {
     const user = await requireUser();
-    const body = taskCreateSchema.parse(req.body);
-
-    const playbook = getPlaybook(body.kind);
-    const taskParams = playbook.taskParamsSchema.parse(body.params);
     try {
-      playbook.validateTargetCount?.(taskParams, body.targets.length);
-    } catch (err) {
-      throw app.httpErrors.badRequest(err instanceof Error ? err.message : String(err));
+      return reply.status(201).send(await createTaskForUser(user.id, req.body));
+    } catch (error) {
+      if (error instanceof TaskServiceError || error instanceof z.ZodError) {
+        throw app.httpErrors.badRequest(error.message);
+      }
+      throw error;
     }
-
-    // Validate targets exist + per-target params
-    const validatedTargets = await Promise.all(
-      body.targets.map(async (t) => {
-        const target = await prisma.target.findFirst({
-          where: { id: t.targetId, userId: user.id },
-        });
-        if (!target) throw new Error(`Target not found: ${t.targetId}`);
-        if (target.kind !== playbook.targetKind) {
-          throw app.httpErrors.badRequest(
-            `${body.kind} tasks require ${playbook.targetKind} targets`,
-          );
-        }
-        const params = playbook.targetParamsSchema.parse(t.playbookParams);
-        return { targetId: target.id, playbookParams: params };
-      }),
-    );
-
-    const task = await prisma.task.create({
-      data: {
-        userId: user.id,
-        kind: body.kind,
-        title: body.title,
-        context: body.context,
-        params: JSON.stringify(taskParams),
-        timeoutAt: new Date(Date.now() + playbook.defaultTimeoutMs),
-        targets: {
-          create: validatedTargets.map((t) => ({
-            targetId: t.targetId,
-            playbookParams: JSON.stringify(t.playbookParams),
-          })),
-        },
-      },
-    });
-
-    emit({ type: 'task.created', taskId: task.id });
-    return reply.status(201).send(task);
   });
 
   app.delete('/api/tasks/:id', async (req, reply) => {
     const user = await requireUser();
     const { id } = req.params as { id: string };
-    const task = await prisma.task.findFirst({ where: { id, userId: user.id } });
-    if (!task) return reply.status(404).send({ error: 'not_found' });
-    if (task.status === 'COMPLETED' || task.status === 'CANCELLED' || task.status === 'FAILED') {
+    try {
+      await cancelTaskForUser(user.id, id);
+      return reply.status(204).send();
+    } catch (error) {
+      if (error instanceof TaskServiceError) {
+        const status = error.message.startsWith('Task not found') ? 404 : 409;
+        return reply.status(status).send({ error: error.message });
+      }
+      throw error;
+    }
+  });
+
+  app.post('/api/tasks/:id/targets/:taskTargetId/retry', async (req, reply) => {
+    const user = await requireUser();
+    const { id, taskTargetId } = req.params as { id: string; taskTargetId: string };
+    const taskTarget = await prisma.taskTarget.findFirst({
+      where: { id: taskTargetId, taskId: id, task: { userId: user.id } },
+      include: { task: true },
+    });
+    if (!taskTarget) return reply.status(404).send({ error: 'not_found' });
+    if (!['RUNNING', 'AWAITING_RESPONSES'].includes(taskTarget.task.status)) {
       return reply.status(409).send({ error: 'task_terminal' });
     }
-    await prisma.task.update({
-      where: { id },
-      data: { status: 'CANCELLED', completedAt: new Date() },
-    });
-    emit({ type: 'task.cancelled', taskId: id });
-    return reply.status(204).send();
+    if (taskTarget.status !== 'CONTACTING') {
+      return reply.status(409).send({ error: 'target_not_retryable' });
+    }
+    const started = await dispatcher.retryNow(taskTargetId);
+    if (!started) return reply.status(409).send({ error: 'attempt_in_progress' });
+    return reply.status(202).send({ accepted: true });
   });
 };
