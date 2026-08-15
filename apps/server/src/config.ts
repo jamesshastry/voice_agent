@@ -1,5 +1,12 @@
-import 'dotenv/config';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { config as loadDotenv } from 'dotenv';
 import { z } from 'zod';
+
+// npm workspace scripts run with apps/server as cwd, while the documented
+// environment file lives at the repository root. Resolve it from this module
+// so dev and compiled builds load the same file.
+loadDotenv({ path: resolve(dirname(fileURLToPath(import.meta.url)), '../../../.env') });
 
 const schema = z.object({
   SERVER_PORT: z.coerce.number().int().positive().default(3000),

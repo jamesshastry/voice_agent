@@ -2,7 +2,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { prisma } from '../db/client.js';
 
 export const healthRoutes: FastifyPluginAsync = async (app) => {
-  app.get('/healthz', async () => {
+  app.get('/healthz', async (_request, reply) => {
     let dbOk = false;
     try {
       await prisma.$queryRaw`SELECT 1`;
@@ -10,6 +10,10 @@ export const healthRoutes: FastifyPluginAsync = async (app) => {
     } catch {
       // dbOk stays false
     }
-    return { ok: true, db: dbOk, timestamp: new Date().toISOString() };
+    return reply.status(dbOk ? 200 : 503).send({
+      ok: dbOk,
+      db: dbOk,
+      timestamp: new Date().toISOString(),
+    });
   });
 };

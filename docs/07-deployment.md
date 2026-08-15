@@ -2,21 +2,19 @@
 
 ## Current deployment readiness
 
-This is the deployment runbook for the repository. The application code is
-ready to build, but the repository does **not** currently include the three
-deployment artifacts shown later in this guide:
+This is the deployment runbook for the repository. The application code and
+required first-deployment artifacts are included:
 
 - root `Dockerfile`
 - root `fly.toml`
 - `apps/web/vercel.json`
 
-Create those files from the examples below before the first deployment. The
-GitHub Actions workflow is optional and should be added only after a successful
-manual Fly deployment.
+The GitHub Actions workflow remains optional and should be added only after a
+successful manual Fly deployment.
 
-The current backend also does not validate Twilio webhook signatures. Treat the
-first deployment as a private alpha; add signature validation before exposing
-the number as a production service.
+The backend validates Twilio signatures on voice, SMS, and Media Stream
+requests by default. Keep `TWILIO_VALIDATE_SIGNATURES=true` in deployed
+environments. It may be disabled only for isolated local webhook tests.
 
 ## Overview
 
@@ -142,8 +140,8 @@ The recommended setup is the Vercel dashboard:
 changing it. Set it for Production and for any Preview environment that should
 talk to the deployed backend.
 
-Create `apps/web/vercel.json` so direct visits to React Router routes do not
-return a Vercel 404:
+The included `apps/web/vercel.json` keeps direct visits to React Router routes
+from returning a Vercel 404:
 
 ```json
 {
@@ -162,13 +160,17 @@ an origin allowlist or a stable preview alias.
 
 ### 3. Fly.io backend artifacts
 
-Create a root `Dockerfile`. It builds the server from the npm workspace and
+The included root `Dockerfile` builds the server from the npm workspace and
 keeps the Prisma CLI available for the Fly release migration:
 
 ```dockerfile
 FROM node:22-slim
 
 WORKDIR /app
+
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates openssl \
+  && rm -rf /var/lib/apt/lists/*
 
 COPY package.json package-lock.json tsconfig.base.json ./
 COPY apps/server/package.json apps/server/package.json
@@ -186,7 +188,8 @@ EXPOSE 3000
 CMD ["npm", "run", "start", "-w", "apps/server"]
 ```
 
-Create a root `fly.toml`, replacing the app name and region if needed:
+The included root `fly.toml` is the starting configuration. Replace the app
+name and region if needed:
 
 ```toml
 app = "voice-agent"
@@ -237,10 +240,12 @@ flyctl secrets set \
   OPENAI_API_KEY=sk-... \
   OPENAI_REALTIME_MODEL=gpt-realtime \
   OPENAI_REALTIME_VOICE=marin \
+  OPENAI_TRANSCRIPTION_MODEL=gpt-4o-mini-transcribe \
   OPENAI_TEXT_MODEL=gpt-4o-mini \
   TWILIO_ACCOUNT_SID=AC... \
   TWILIO_AUTH_TOKEN=... \
   TWILIO_PHONE_NUMBER=+1... \
+  TWILIO_VALIDATE_SIGNATURES=true \
   SEED_USER_NAME=James \
   SEED_USER_PHONE_E164=+1... \
   SEED_USER_EMAIL=james@example.com \
@@ -281,9 +286,9 @@ flyctl status
 flyctl logs
 ```
 
-Confirm that `/healthz` returns `"ok": true` and `"db": true`. The endpoint
-currently returns HTTP 200 even when `db` is false, so inspect the JSON body;
-the Fly HTTP check alone does not prove database connectivity.
+Confirm that `/healthz` returns `"ok": true` and `"db": true`. It returns HTTP
+503 when the database check fails, so Fly will keep an unhealthy release out
+of service.
 
 Then perform these controlled checks:
 
@@ -359,9 +364,7 @@ plugin reading `WEB_ORIGIN` env var (set on Fly to
 ### Health checks
 
 The supplied `fly.toml` uses `GET /healthz`. The endpoint reports database
-connectivity in its JSON response, but currently returns HTTP 200 for both
-`db: true` and `db: false`. Use logs and response-body monitoring for database
-alerts until the endpoint returns a failing status when the database is down.
+connectivity and returns HTTP 503 when the database is unavailable.
 
 ### Rollback
 
