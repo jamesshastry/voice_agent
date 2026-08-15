@@ -9,7 +9,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     ...init,
     headers: {
-      'Content-Type': 'application/json',
+      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
       ...(init?.headers ?? {}),
     },
   });
@@ -93,9 +93,51 @@ export interface TaskTargetWithTarget {
   attemptCount: number;
   playbookParams: string;
   target: Target;
-  attempts?: unknown[];
-  messages?: unknown[];
-  responses?: unknown[];
+  attempts?: CallAttempt[];
+  messages?: Message[];
+  responses?: TaskResponse[];
+  conversations?: Conversation[];
+}
+
+export interface CallAttempt {
+  id: string;
+  direction: 'outbound' | 'inbound';
+  twilioCallSid: string | null;
+  outcome: string;
+  startedAt: string;
+  endedAt: string | null;
+  conversationId: string | null;
+}
+
+export interface Message {
+  id: string;
+  direction: 'outbound' | 'inbound';
+  body: string;
+  status: string;
+  createdAt: string;
+}
+
+export interface TaskResponse {
+  id: string;
+  payload: string;
+  source: 'voice' | 'sms';
+  capturedAt: string;
+}
+
+export interface Conversation {
+  id: string;
+  channel: string;
+  startedAt: string;
+  endedAt: string | null;
+  turns: Turn[];
+}
+
+export interface Turn {
+  id: string;
+  role: 'user' | 'agent' | 'system';
+  text: string | null;
+  toolCall: string | null;
+  at: string;
 }
 
 export interface ExperimentRun {
@@ -174,7 +216,13 @@ export const api = {
   deleteTarget: (id: string) =>
     req<void>(`/api/targets/${id}`, { method: 'DELETE' }),
 
-  listTasks: () => req<Task[]>('/api/tasks'),
+  listTasks: (filters?: { status?: string; kind?: string }) => {
+    const search = new URLSearchParams();
+    if (filters?.status) search.set('status', filters.status);
+    if (filters?.kind) search.set('kind', filters.kind);
+    const query = search.size > 0 ? `?${search.toString()}` : '';
+    return req<Task[]>(`/api/tasks${query}`);
+  },
   getTask: (id: string) => req<Task>(`/api/tasks/${id}`),
   createTask: (data: {
     kind: string;
@@ -184,6 +232,23 @@ export const api = {
     targets: Array<{ targetId: string; playbookParams: Record<string, unknown> }>;
   }) => req<Task>('/api/tasks', { method: 'POST', body: JSON.stringify(data) }),
   cancelTask: (id: string) => req<void>(`/api/tasks/${id}`, { method: 'DELETE' }),
+  retryTaskTarget: (taskId: string, taskTargetId: string) =>
+    req<{ accepted: true }>(`/api/tasks/${taskId}/targets/${taskTargetId}/retry`, {
+      method: 'POST',
+    }),
+
+  createConversation: () =>
+    req<{ id: string }>('/api/conversations', { method: 'POST' }),
+  addConversationTurn: (
+    id: string,
+    data: { role: 'user' | 'agent' | 'system'; text?: string; toolCall?: Record<string, unknown> },
+  ) =>
+    req<{ id: string }>(`/api/conversations/${id}/turns`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  endConversation: (id: string) =>
+    req<void>(`/api/conversations/${id}/end`, { method: 'POST' }),
 
   createOrchestratorSession: () =>
     req<{ session: { client_secret: { value: string }; id: string; model: string } }>(

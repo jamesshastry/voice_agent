@@ -74,6 +74,18 @@ body {
   border-block-end: 0;
 }
 
+.target-detail {
+  padding-block: var(--spacing-3);
+}
+
+.activity-row,
+.transcript-turn {
+  background: var(--color-background-muted);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-element);
+  padding: var(--spacing-3);
+}
+
 .surface-link {
   color: inherit;
   text-decoration: none;

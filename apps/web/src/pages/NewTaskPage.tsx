@@ -10,7 +10,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { useNavigate } from 'react-router-dom';
-import { api, type Target } from '../api/client.js';
+import { api, type Credentials, type Target } from '../api/client.js';
 import { ErrorBanner, LinkButton, PageHeader, Stat, StatGrid } from '../components/ui.js';
 import {
   AutomotiveServiceForm,
@@ -30,6 +30,7 @@ export function NewTaskPage(): JSX.Element {
   const [kind, setKind] = useState<Kind>('group_coordination');
   const [people, setPeople] = useState<Target[]>([]);
   const [businesses, setBusinesses] = useState<Target[]>([]);
+  const [credentials, setCredentials] = useState<Credentials | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [voiceStatus, setVoiceStatus] = useState<'idle' | 'connecting' | 'live'>('idle');
@@ -38,6 +39,7 @@ export function NewTaskPage(): JSX.Element {
   const dcRef = useRef<RTCDataChannel | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
+  const conversationIdRef = useRef<string | null>(null);
 
   // Group-coordination state
   const [title, setTitle] = useState('');
@@ -58,11 +60,12 @@ export function NewTaskPage(): JSX.Element {
 
   useEffect(() => {
     let isActive = true;
-    void Promise.all([api.listTargets('person'), api.listTargets('business')])
-      .then(([nextPeople, nextBusinesses]) => {
+    void Promise.all([api.listTargets('person'), api.listTargets('business'), api.me()])
+      .then(([nextPeople, nextBusinesses, profile]) => {
         if (!isActive) return;
         setPeople(nextPeople);
         setBusinesses(nextBusinesses);
+        setCredentials(profile.credentials);
       })
       .catch((err: unknown) => {
         if (isActive) setError(String(err));
@@ -77,6 +80,9 @@ export function NewTaskPage(): JSX.Element {
       dcRef.current?.close();
       pcRef.current?.close();
       micStreamRef.current?.getTracks().forEach((track) => track.stop());
+      if (conversationIdRef.current) {
+        endConversationQuietly(conversationIdRef.current);
+      }
     },
     [],
   );
@@ -194,6 +200,8 @@ export function NewTaskPage(): JSX.Element {
     setVoiceError(null);
     setVoiceStatus('connecting');
     try {
+      const conversation = await api.createConversation();
+      conversationIdRef.current = conversation.id;
       const { session } = await api.createOrchestratorSession();
       const pc = new RTCPeerConnection();
       const dc = pc.createDataChannel('oai-events');
@@ -204,6 +212,7 @@ export function NewTaskPage(): JSX.Element {
       };
       dc.onopen = () => setVoiceStatus('live');
       dc.onmessage = (event) => {
+        void persistRealtimeEvent(event.data, conversation.id);
         void handleRealtimeEvent(event.data, dc, applyDraft);
       };
 
@@ -241,6 +250,9 @@ export function NewTaskPage(): JSX.Element {
     dcRef.current = null;
     pcRef.current = null;
     micStreamRef.current = null;
+    const conversationId = conversationIdRef.current;
+    conversationIdRef.current = null;
+    if (conversationId) endConversationQuietly(conversationId);
     setVoiceStatus('idle');
   };
 
@@ -301,6 +313,7 @@ export function NewTaskPage(): JSX.Element {
           setUrgency={setUrgency}
           providerPref={providerPref}
           setProviderPref={setProviderPref}
+          credentials={credentials}
         />
       ) : (
         <AutomotiveServiceForm
@@ -358,6 +371,46 @@ interface RealtimeToolEvent {
   name?: string;
   call_id?: string;
   arguments?: string;
+  transcript?: string;
+}
+
+async function persistRealtimeEvent(raw: string, conversationId: string): Promise<void> {
+  try {
+    const event = JSON.parse(raw) as RealtimeToolEvent;
+    if (
+      event.type === 'conversation.item.input_audio_transcription.completed' &&
+      event.transcript?.trim()
+    ) {
+      await api.addConversationTurn(conversationId, {
+        role: 'user',
+        text: event.transcript.trim(),
+      });
+    } else if (event.type === 'response.audio_transcript.done' && event.transcript?.trim()) {
+      await api.addConversationTurn(conversationId, {
+        role: 'agent',
+        text: event.transcript.trim(),
+      });
+    } else if (event.type === 'response.function_call_arguments.done' && event.name) {
+      let args: Record<string, unknown> = {};
+      try {
+        args = JSON.parse(event.arguments || '{}') as Record<string, unknown>;
+      } catch {
+        // Preserve the tool name even if the model emitted malformed arguments.
+      }
+      await api.addConversationTurn(conversationId, {
+        role: 'system',
+        toolCall: { name: event.name, args },
+      });
+    }
+  } catch (error) {
+    console.warn('Failed to persist Realtime conversation event', error);
+  }
+}
+
+function endConversationQuietly(conversationId: string): void {
+  void api
+    .endConversation(conversationId)
+    .catch((error: unknown) => console.warn('Failed to close Realtime conversation', error));
 }
 
 async function handleRealtimeEvent(
@@ -386,9 +439,15 @@ async function handleRealtimeEvent(
         }
         break;
       case 'get_task_status':
-        output = typeof args.taskId === 'string'
-          ? await api.getTask(args.taskId)
-          : { error: 'taskId is required' };
+        if (typeof args.taskId === 'string') {
+          output = await api.getTask(args.taskId);
+        } else {
+          const recent = await api.listTasks();
+          const query = typeof args.query === 'string' ? args.query.toLowerCase() : '';
+          output =
+            recent.find((task) => !query || task.title.toLowerCase().includes(query)) ??
+            { error: 'No matching task was found' };
+        }
         break;
       case 'cancel_task':
         if (typeof args.taskId === 'string') {
@@ -628,12 +687,34 @@ interface DoctorProps {
   setUrgency: (s: 'routine' | 'soon' | 'urgent') => void;
   providerPref: string;
   setProviderPref: (s: string) => void;
+  credentials: Credentials | null;
 }
 
 function DoctorAppointmentForm(p: DoctorProps): JSX.Element {
+  const missingCredentials = [
+    !p.credentials?.dob && 'date of birth',
+    !p.credentials?.insuranceProvider && 'insurance provider',
+    !p.credentials?.insuranceMemberId && 'insurance member ID',
+  ].filter((value): value is string => Boolean(value));
+
   return (
     <Section padding={4}>
       <VStack gap={4}>
+        {missingCredentials.length === 0 ? (
+          <Banner
+            status="success"
+            title="Appointment credentials ready"
+            description="Date of birth and insurance details are available to the outreach agent."
+            endContent={<LinkButton to="/profile" label="Review profile" />}
+          />
+        ) : (
+          <Banner
+            status="warning"
+            title="Complete appointment credentials"
+            description={`Missing ${missingCredentials.join(', ')}. The agent will not invent or volunteer unavailable information.`}
+            endContent={<LinkButton to="/profile" label="Update profile" />}
+          />
+        )}
         <FormLayout>
           <Selector
             label="Office"
