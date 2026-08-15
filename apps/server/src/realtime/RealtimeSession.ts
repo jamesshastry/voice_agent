@@ -13,10 +13,8 @@ import type { MetricEvent } from '../voice/metrics.js';
  * connects to OpenAI directly via WebRTC using an ephemeral token from
  * /api/sessions/orchestrator.
  *
- * v1 minimal implementation: connects, sends session config, exposes
- * audio in/out callbacks and tool-call dispatch. Full conversation
- * lifecycle (interruption, tool result threading, error recovery) lands
- * incrementally.
+ * Connects, configures turn detection/transcription, streams audio, and
+ * executes the agent's allow-listed tools.
  */
 
 export interface RealtimeSessionOpts {
@@ -69,6 +67,7 @@ export class RealtimeSession {
         voice: this.opts.agent.voice,
         input_audio_format: 'pcm16',
         output_audio_format: 'pcm16',
+        input_audio_transcription: { model: config.OPENAI_TRANSCRIPTION_MODEL },
         turn_detection: {
           type: 'server_vad',
           ...(this.opts.vadSilenceMs ? { silence_duration_ms: this.opts.vadSilenceMs } : {}),
@@ -79,6 +78,14 @@ export class RealtimeSession {
 
     this.ws.on('message', (raw) => this.handleMessage(raw.toString()));
     this.ws.on('close', () => this.opts.onEnded?.());
+  }
+
+  /** Ask the agent to speak, normally after the Twilio stream is ready. */
+  startResponse(instructions?: string): void {
+    this.send({
+      type: 'response.create',
+      ...(instructions ? { response: { instructions } } : {}),
+    });
   }
 
   /** Push input audio (PCM16 mono 24kHz) to OpenAI. */

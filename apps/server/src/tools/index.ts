@@ -7,6 +7,7 @@ import { proposeTask } from './propose_task.js';
 import { listTargets } from './list_targets.js';
 import { getTaskStatus } from './get_task_status.js';
 import { cancelTask } from './cancel_task.js';
+import { createTask } from './create_task.js';
 
 const REGISTRY = new Map<string, AnyToolDef>();
 
@@ -23,6 +24,7 @@ register(proposeTask);
 register(listTargets);
 register(getTaskStatus);
 register(cancelTask);
+register(createTask);
 
 export function getTool(name: string): AnyToolDef {
   const tool = REGISTRY.get(name);

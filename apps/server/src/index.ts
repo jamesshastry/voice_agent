@@ -16,6 +16,7 @@ import { twilioVoiceRoutes } from './api/twilio-voice.js';
 import { twilioSmsRoutes } from './api/twilio-sms.js';
 import { mediaStreamRoutes } from './api/media-stream.js';
 import { experimentRoutes } from './api/experiments.js';
+import { conversationRoutes } from './api/conversations.js';
 
 import { startTaskWorker, stopTaskWorker } from './orchestration/TaskWorker.js';
 import { startNotifier } from './orchestration/Notifier.js';
@@ -61,6 +62,7 @@ async function bootstrap(): Promise<void> {
   await app.register(taskRoutes);
   await app.register(sessionRoutes);
   await app.register(eventRoutes);
+  await app.register(conversationRoutes);
   await app.register(twilioVoiceRoutes);
   await app.register(twilioSmsRoutes);
   await app.register(mediaStreamRoutes);

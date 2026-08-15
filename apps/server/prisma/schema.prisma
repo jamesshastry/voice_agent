@@ -21,6 +21,7 @@ model User {
   credentials UserCredentials?
   targets     Target[]
   tasks       Task[]
+  conversations Conversation[]
 }
 
 model UserCredentials {
@@ -157,15 +158,18 @@ model Response {
 
 model Conversation {
   id           String    @id @default(cuid())
+  userId       String?
   taskTargetId String?
   channel      String    // "voice_outbound" | "voice_inbound" | "web_realtime" | "sms"
   startedAt    DateTime  @default(now())
   endedAt      DateTime?
 
+  user         User?         @relation(fields: [userId], references: [id], onDelete: Cascade)
   taskTarget   TaskTarget?   @relation(fields: [taskTargetId], references: [id], onDelete: SetNull)
   turns        Turn[]
   callAttempts CallAttempt[]
 
+  @@index([userId])
   @@index([taskTargetId])
 }
 

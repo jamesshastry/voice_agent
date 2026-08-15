@@ -33,6 +33,7 @@ export async function createEphemeralRealtimeSession(opts: {
       model: config.OPENAI_REALTIME_MODEL,
       voice: opts.voice ?? config.OPENAI_REALTIME_VOICE,
       instructions: opts.systemPrompt,
+      input_audio_transcription: { model: config.OPENAI_TRANSCRIPTION_MODEL },
       tools: opts.tools?.map((t) => ({
         type: 'function',
         name: t.name,

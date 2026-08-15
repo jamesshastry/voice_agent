@@ -19,6 +19,7 @@ const schema = z.object({
   OPENAI_API_KEY: z.string().min(1),
   OPENAI_REALTIME_MODEL: z.string().default('gpt-realtime'),
   OPENAI_REALTIME_VOICE: z.string().default('marin'),
+  OPENAI_TRANSCRIPTION_MODEL: z.string().default('gpt-4o-mini-transcribe'),
   OPENAI_TEXT_MODEL: z.string().default('gpt-4o-mini'),
 
   DEEPGRAM_API_KEY: z.string().optional(),

@@ -1,5 +1,5 @@
 import type { FastifyPluginAsync } from 'fastify';
-import { bridgeMediaStream } from '../realtime/MediaBridge.js';
+import { bridgeMediaStream, bridgeOrchestratorMediaStream } from '../realtime/MediaBridge.js';
 import { validateTwilioWebhook } from './twilio-security.js';
 
 /**
@@ -16,6 +16,15 @@ export const mediaStreamRoutes: FastifyPluginAsync = async (app) => {
     async (socket, req) => {
       const { attemptId } = req.params as { attemptId: string };
       await bridgeMediaStream(socket, attemptId);
+    },
+  );
+
+  app.get(
+    '/twilio/orchestrator-stream/:conversationId',
+    { websocket: true },
+    async (socket, req) => {
+      const { conversationId } = req.params as { conversationId: string };
+      await bridgeOrchestratorMediaStream(socket, conversationId);
     },
   );
 };

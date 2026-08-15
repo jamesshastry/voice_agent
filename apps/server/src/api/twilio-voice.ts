@@ -1,6 +1,10 @@
 import type { FastifyPluginAsync } from 'fastify';
-import { bridgeToMediaStream } from '../integrations/twilio.js';
-import { routeInboundCall, routeInboundSelection } from '../orchestration/CallbackRouter.js';
+import { bridgeOrchestratorToMediaStream, bridgeToMediaStream } from '../integrations/twilio.js';
+import {
+  routeInboundCall,
+  routeInboundIdentification,
+  routeInboundSelection,
+} from '../orchestration/CallbackRouter.js';
 import { dispatcher } from '../orchestration/OutreachDispatcher.js';
 import { prisma } from '../db/client.js';
 import { requireUser } from './_helpers.js';
@@ -30,6 +34,14 @@ export const twilioVoiceRoutes: FastifyPluginAsync = async (app) => {
     const body = req.body as { From?: string; CallSid?: string };
     const fromE164 = body.From ?? '';
     const user = await requireUser();
+    if (fromE164 === user.phoneE164) {
+      const conversation = await prisma.conversation.create({
+        data: { userId: user.id, channel: 'voice_inbound' },
+      });
+      return reply
+        .type('text/xml')
+        .send(bridgeOrchestratorToMediaStream(conversation.id));
+    }
     const result = await routeInboundCall(fromE164, user.id, body.CallSid);
     return reply.type('text/xml').send(result.twiml);
   });
@@ -43,6 +55,17 @@ export const twilioVoiceRoutes: FastifyPluginAsync = async (app) => {
     const user = await requireUser();
     const selection = body.Digits || body.SpeechResult || '';
     const result = await routeInboundSelection(targetId, user.id, selection, body.CallSid);
+    return reply.type('text/xml').send(result.twiml);
+  });
+
+  app.post('/twilio/voice/inbound/identify', async (req, reply) => {
+    const body = req.body as { SpeechResult?: string; CallSid?: string };
+    const user = await requireUser();
+    const result = await routeInboundIdentification(
+      user.id,
+      body.SpeechResult ?? '',
+      body.CallSid,
+    );
     return reply.type('text/xml').send(result.twiml);
   });
 

@@ -8,6 +8,7 @@ import { emit } from './EventBus.js';
 import { scheduleQueue } from './ScheduleQueue.js';
 import { decideAttemptEnd } from './outreachDecision.js';
 import { nextAttemptOutcome } from '../state/attempt.js';
+import { appendSmsTurn } from '../conversations/repo.js';
 
 /**
  * Decides next action for a TaskTarget: place call, leave voicemail, send SMS,
@@ -192,6 +193,11 @@ class OutreachDispatcher {
           status: 'queued',
         },
       });
+      try {
+        await appendSmsTurn(tt.task.userId, taskTargetId, 'agent', body);
+      } catch (error) {
+        console.error(`[Dispatcher] failed to mirror SMS ${message.id} into conversation:`, error);
+      }
       emit({ type: 'message.sent', messageId: message.id });
     } catch (err) {
       console.error(`[Dispatcher] SMS fallback failed for ${taskTargetId}:`, err);

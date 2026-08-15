@@ -8,6 +8,7 @@ import { config } from '../config.js';
 import { validateTwilioWebhook } from './twilio-security.js';
 import { nextTaskTargetStatus } from '../state/taskTarget.js';
 import type { TaskTargetStatus } from '../state/taskTarget.js';
+import { appendSmsTurn } from '../conversations/repo.js';
 
 const openai = new OpenAI({ apiKey: config.OPENAI_API_KEY });
 
@@ -50,6 +51,11 @@ export const twilioSmsRoutes: FastifyPluginAsync = async (app) => {
         status: 'received',
       },
     });
+    try {
+      await appendSmsTurn(tt.task.userId, tt.id, 'user', messageBody);
+    } catch (error) {
+      console.error(`[SMS] failed to mirror inbound message ${created.id} into conversation:`, error);
+    }
     emit({ type: 'message.received', messageId: created.id });
 
     if (isOptOut(messageBody)) {

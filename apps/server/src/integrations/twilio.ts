@@ -68,6 +68,18 @@ export function bridgeToMediaStream(attemptId: string): string {
 </Response>`;
 }
 
+export function bridgeOrchestratorToMediaStream(conversationId: string): string {
+  const wssUrl =
+    config.PUBLIC_BASE_URL.replace(/^http/, 'ws') +
+    `/twilio/orchestrator-stream/${encodeURIComponent(conversationId)}`;
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Connect>
+    <Stream url="${wssUrl}" />
+  </Connect>
+</Response>`;
+}
+
 /**
  * Fallback DTMF path for calls without an active MediaBridge transport.
  * MediaBridge normally sends in-band tones to preserve the live AI session.

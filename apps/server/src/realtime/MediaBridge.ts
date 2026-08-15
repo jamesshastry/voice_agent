@@ -3,9 +3,15 @@ import { RealtimeSession } from './RealtimeSession.js';
 import { prisma } from '../db/client.js';
 import { getPlaybook } from '../playbooks/index.js';
 import { buildOutreach } from '../agents/outreach.js';
+import { buildOrchestrator } from '../agents/orchestrator.js';
+import type { AgentDef } from '../agents/types.js';
 import { getCredentials } from '../credentials/repo.js';
+import { listPlaybookKinds } from '../playbooks/index.js';
 import type { PlaybookContext } from '../playbooks/types.js';
 import { emit } from '../orchestration/EventBus.js';
+import { dispatcher } from '../orchestration/OutreachDispatcher.js';
+import type { ToolContext } from '../tools/types.js';
+import { nextAttemptOutcome } from '../state/attempt.js';
 import {
   decodeMulawToPcm16,
   encodePcm16ToMulaw,
@@ -46,6 +52,7 @@ export async function bridgeMediaStream(
   // Conversation row for this call
   const conversation = await prisma.conversation.create({
     data: {
+      userId: taskTarget.task.userId,
       taskTargetId: taskTarget.id,
       channel: attempt.direction === 'outbound' ? 'voice_outbound' : 'voice_inbound',
     },
@@ -71,16 +78,97 @@ export async function bridgeMediaStream(
   };
 
   const agent = buildOutreach(playbook, ctx);
-  let streamSid: string | null = null;
-  let isSendingDtmf = false;
-
-  const session = new RealtimeSession({
+  await runMediaBridge({
+    twilioWs,
+    conversationId: conversation.id,
     agent,
     toolContext: {
       userId: taskTarget.task.userId,
       taskId: taskTarget.taskId,
       taskTargetId: taskTarget.id,
       conversationId: conversation.id,
+    },
+    initialInstructions:
+      attempt.direction === 'outbound'
+        ? 'Begin the call now. Greet the person and follow your call playbook.'
+        : 'Greet the caller, thank them for calling back, and continue the active task.',
+    async onClosed() {
+      const ended = await prisma.callAttempt.updateMany({
+        where: { id: attemptId, outcome: 'IN_PROGRESS' },
+        data: {
+          outcome: nextAttemptOutcome('IN_PROGRESS', {
+            type: 'twilio_status',
+            status: 'completed',
+          }),
+          endedAt: new Date(),
+        },
+      });
+      if (ended.count > 0) {
+        await dispatcher.handleAttemptEnded(taskTarget.id, 'COMPLETED');
+      }
+      const finalAttempt = await prisma.callAttempt.findUnique({ where: { id: attemptId } });
+      emit({
+        type: 'callAttempt.ended',
+        callAttemptId: attemptId,
+        outcome: finalAttempt?.outcome ?? attempt.outcome,
+      });
+    },
+  });
+}
+
+export async function bridgeOrchestratorMediaStream(
+  twilioWs: WebSocket,
+  conversationId: string,
+): Promise<void> {
+  const conversation = await prisma.conversation.findFirst({
+    where: { id: conversationId, taskTargetId: null, channel: 'voice_inbound' },
+    include: { user: true },
+  });
+  if (!conversation?.user) {
+    twilioWs.close();
+    return;
+  }
+
+  const agent = buildOrchestrator({
+    userName: conversation.user.name,
+    availableTaskKinds: listPlaybookKinds(),
+    mode: 'phone',
+  });
+  await runMediaBridge({
+    twilioWs,
+    conversationId,
+    agent,
+    toolContext: { userId: conversation.user.id, conversationId },
+    initialInstructions: `Greet ${conversation.user.name} and ask what they would like you to handle.`,
+  });
+}
+
+interface MediaBridgeOptions {
+  twilioWs: WebSocket;
+  conversationId: string;
+  agent: AgentDef;
+  toolContext: ToolContext;
+  initialInstructions: string;
+  onClosed?: () => Promise<void>;
+}
+
+async function runMediaBridge(options: MediaBridgeOptions): Promise<void> {
+  const { twilioWs, conversationId, agent, initialInstructions } = options;
+  const transcript = createTranscriptRecorder(conversationId);
+  let streamSid: string | null = null;
+  let isSendingDtmf = false;
+  let openAiConnected = false;
+  let closed = false;
+  const bufferedAudio: Buffer[] = [];
+  let resolveStreamReady: (() => void) | undefined;
+  const streamReady = new Promise<void>((resolve) => {
+    resolveStreamReady = resolve;
+  });
+
+  const session = new RealtimeSession({
+    agent,
+    toolContext: {
+      ...options.toolContext,
       sendDtmf: async (digits) => {
         isSendingDtmf = true;
         try {
@@ -93,29 +181,12 @@ export async function bridgeMediaStream(
     onAudioOut: (audio) => {
       if (isSendingDtmf) return;
       const pcm8 = resamplePcm16Mono(audio, 24_000, 8_000);
-      const mulaw = encodePcm16ToMulaw(pcm8);
-      sendMediaToTwilio(twilioWs, streamSid, mulaw);
+      sendMediaToTwilio(twilioWs, streamSid, encodePcm16ToMulaw(pcm8));
     },
-    onTranscriptDelta: (role, text) => {
-      void prisma.turn.create({
-        data: { conversationId: conversation.id, role, text },
-      });
-    },
-    onToolCalled: (name, args) => {
-      void prisma.turn.create({
-        data: {
-          conversationId: conversation.id,
-          role: 'system',
-          toolCall: JSON.stringify({ name, args }),
-        },
-      });
-    },
-    onEnded: () => {
-      twilioWs.close();
-    },
+    onTranscriptDelta: (role, text) => transcript.record(role, text),
+    onToolCalled: (name, args) => transcript.recordTool(name, args),
+    onEnded: () => twilioWs.close(),
   });
-
-  await session.connect();
 
   twilioWs.on('message', (raw) => {
     let event: {
@@ -131,32 +202,99 @@ export async function bridgeMediaStream(
     }
     if (event.event === 'start') {
       streamSid = event.start?.streamSid ?? null;
+      resolveStreamReady?.();
+      resolveStreamReady = undefined;
     } else if (event.event === 'media' && event.media) {
       const mulaw = Buffer.from(event.media.payload, 'base64');
       const pcm8 = decodeMulawToPcm16(mulaw);
       const pcm24 = resamplePcm16Mono(pcm8, 8_000, 24_000);
-      session.pushAudio(pcm24);
+      if (openAiConnected) {
+        session.pushAudio(pcm24);
+      } else if (bufferedAudio.length < 100) {
+        bufferedAudio.push(pcm24);
+      }
     } else if (event.event === 'stop') {
       session.close();
     }
   });
 
   twilioWs.on('close', () => {
+    if (closed) return;
+    closed = true;
     session.close();
-    void prisma.conversation.update({
-      where: { id: conversation.id },
-      data: { endedAt: new Date() },
-    });
-    void prisma.callAttempt.update({
-      where: { id: attemptId },
-      data: { endedAt: new Date() },
-    });
-    emit({
-      type: 'callAttempt.ended',
-      callAttemptId: attemptId,
-      outcome: attempt.outcome,
-    });
+    void (async () => {
+      await transcript.close();
+      await prisma.conversation.updateMany({
+        where: { id: conversationId, endedAt: null },
+        data: { endedAt: new Date() },
+      });
+      await options.onClosed?.();
+    })();
   });
+
+  try {
+    await session.connect();
+    openAiConnected = true;
+    for (const audio of bufferedAudio.splice(0)) session.pushAudio(audio);
+    await waitForStream(streamReady, 3_000);
+    if (twilioWs.readyState === WebSocket.OPEN) session.startResponse(initialInstructions);
+  } catch (error) {
+    console.error('[MediaBridge] failed to start Realtime session:', error);
+    twilioWs.close();
+  }
+}
+
+function createTranscriptRecorder(conversationId: string) {
+  let pendingAgentText = '';
+  let flushTimer: NodeJS.Timeout | null = null;
+  let writes = Promise.resolve();
+
+  const enqueue = (data: { role: string; text?: string; toolCall?: string }): void => {
+    writes = writes
+      .then(() => prisma.turn.create({ data: { conversationId, ...data } }))
+      .then(() => undefined)
+      .catch((error) => console.error('[MediaBridge] failed to save transcript turn:', error));
+  };
+  const flushAgent = (): void => {
+    if (flushTimer) clearTimeout(flushTimer);
+    flushTimer = null;
+    const text = pendingAgentText.trim();
+    pendingAgentText = '';
+    if (text) enqueue({ role: 'agent', text });
+  };
+
+  return {
+    record(role: 'user' | 'agent', text: string): void {
+      if (!text) return;
+      if (role === 'agent') {
+        pendingAgentText += text;
+        if (flushTimer) clearTimeout(flushTimer);
+        flushTimer = setTimeout(flushAgent, 300);
+        return;
+      }
+      flushAgent();
+      enqueue({ role, text: text.trim() });
+    },
+    recordTool(name: string, args: unknown): void {
+      flushAgent();
+      enqueue({ role: 'system', toolCall: JSON.stringify({ name, args }) });
+    },
+    async close(): Promise<void> {
+      flushAgent();
+      await writes;
+    },
+  };
+}
+
+async function waitForStream(streamReady: Promise<void>, timeoutMs: number): Promise<void> {
+  let timeout: NodeJS.Timeout | undefined;
+  await Promise.race([
+    streamReady,
+    new Promise<void>((resolve) => {
+      timeout = setTimeout(resolve, timeoutMs);
+    }),
+  ]);
+  if (timeout) clearTimeout(timeout);
 }
 
 async function sendDtmfToTwilio(

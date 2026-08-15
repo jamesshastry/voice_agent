@@ -24,13 +24,48 @@ export async function routeInboundCall(
     where: { userId, phoneE164: fromE164 },
   });
   if (!target) {
-    return { twiml: rejectTwiml("Hi! This number doesn't accept inbound calls. Goodbye.") };
+    return { twiml: identifyTwiml() };
   }
+
+  return routeKnownTarget(target.id, target.name, target.kind, userId, callSid);
+}
+
+export async function routeInboundIdentification(
+  userId: string,
+  spokenName: string,
+  callSid?: string,
+): Promise<CallbackRouteResult> {
+  const normalized = spokenName.trim().toLowerCase();
+  if (!normalized) return { twiml: rejectTwiml("Sorry, I didn't hear a name. Goodbye.") };
+  const targets = await prisma.target.findMany({ where: { userId } });
+  const matches = targets.filter((target) => {
+    const name = target.name.toLowerCase();
+    return normalized.includes(name) || name.includes(normalized);
+  });
+  if (matches.length !== 1) {
+    return {
+      twiml: rejectTwiml(
+        "Sorry, I couldn't match that name to one active contact. Please ask the person who contacted you to call again from the number they used before.",
+      ),
+    };
+  }
+  const target = matches[0];
+  if (!target) return { twiml: rejectTwiml("Sorry, I couldn't find that contact. Goodbye.") };
+  return routeKnownTarget(target.id, target.name, target.kind, userId, callSid);
+}
+
+async function routeKnownTarget(
+  targetId: string,
+  targetName: string,
+  targetKind: string,
+  userId: string,
+  callSid?: string,
+): Promise<CallbackRouteResult> {
 
   // 2. Find an open task involving this target
   const taskTargets = await prisma.taskTarget.findMany({
     where: {
-      target: { id: target.id },
+      target: { id: targetId, userId },
       task: { status: { in: ['RUNNING', 'AWAITING_RESPONSES'] } },
       status: { in: ['CONTACTING', 'PENDING'] },
     },
@@ -42,13 +77,13 @@ export async function routeInboundCall(
   if (taskTargets.length === 0) {
     return {
       twiml: rejectTwiml(
-        `Hi ${target.name}, ${target.kind === 'person' ? 'thanks for calling back' : 'thanks for calling'}. We don't have an active conversation with you right now. Goodbye.`,
+        `Hi ${targetName}, ${targetKind === 'person' ? 'thanks for calling back' : 'thanks for calling'}. We don't have an active conversation with you right now. Goodbye.`,
       ),
     };
   }
 
   if (taskTargets.length > 1) {
-    return { twiml: disambiguateTwiml(target.id, taskTargets.map((tt) => tt.task.title)) };
+    return { twiml: disambiguateTwiml(targetId, taskTargets.map((tt) => tt.task.title)) };
   }
 
   const onlyMatch = taskTargets[0];
@@ -141,6 +176,17 @@ function disambiguateTwiml(targetId: string, titles: string[], prefix?: string):
     <Say>${escapeXml(prompt)}</Say>
   </Gather>
   <Say>Sorry, I didn't hear a selection. Goodbye.</Say>
+  <Hangup/>
+</Response>`;
+}
+
+function identifyTwiml(): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Gather input="speech" method="POST" action="/twilio/voice/inbound/identify" speechTimeout="auto">
+    <Say>Hi. I don't recognize this phone number. Please say your full name so I can look for an active conversation.</Say>
+  </Gather>
+  <Say>Sorry, I didn't hear a name. Goodbye.</Say>
   <Hangup/>
 </Response>`;
 }
