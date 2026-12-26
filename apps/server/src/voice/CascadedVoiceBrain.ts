@@ -2,7 +2,6 @@ import type { AgentDef } from '../agents/types.js';
 import { MetricsCollector } from './metrics.js';
 import { SentenceQueue } from './sentences.js';
 import type { VoiceBrain, VoiceBrainCallbacks } from './types.js';
-import { getTool, getToolsByName } from '../tools/index.js';
 import type { ChatMessage, LlmProvider, SttProvider, TtsProvider } from './providers/types.js';
 
 export class CascadedVoiceBrain implements VoiceBrain {
@@ -66,6 +65,7 @@ export class CascadedVoiceBrain implements VoiceBrain {
       });
     };
     this.history.push({ role:'user', content:stt.text });
+    const {getTool,getToolsByName}=await import('../tools/index.js');
     const tools=getToolsByName(this.opts.agent.tools).map(t=>({name:t.name,description:t.description,parameters:t.parameters??{type:'object',additionalProperties:true}}));
     let llm:any;
     for (let round=0; round<4; round++) {

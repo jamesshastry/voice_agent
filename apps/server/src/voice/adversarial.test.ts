@@ -130,17 +130,17 @@ import { CascadedVoiceBrain } from './CascadedVoiceBrain.js';
 test('cascaded history and tool results reach the next turn', async () => {
   const seen:any[]=[]; let round=0;
   const brain=new CascadedVoiceBrain({
-    agent:{voice:'marin',tools:['list_targets'],buildSystemPrompt:()=>'help'} as any,
+    agent:{voice:'marin',tools:['end_call'],buildSystemPrompt:()=>'help'} as any,
     stt:{id:'stt',isAvailable:()=>true,transcribe:async()=>({text:round?'and then?':'who can I call?'})} as any,
     llm:{id:'llm',isAvailable:()=>true,streamChat:async(input:any)=>{seen.push(input); round++;
-      if(round===1) return {text:'',toolCalls:[{id:'1',name:'list_targets',args:{}}]};
+      if(round===1) return {text:'',toolCalls:[{id:'1',name:'end_call',args:{}}]};
       input.onToken('Here is the result. '); return {text:'Here is the result. '};}} as any,
     tts:{id:'tts',isAvailable:()=>true,synthesize:async function*(){yield Buffer.alloc(4800)}} as any,
     callbacks:{onMetric:()=>{},onAudioOut:()=>{},onTranscriptDelta:()=>{},onToolCalled:()=>{}},
   });
   await brain.connect(); brain.pushAudio(Buffer.alloc(4800)); await brain.commitAudio();
   brain.pushAudio(Buffer.alloc(4800)); await brain.commitAudio();
-  assert.ok(seen[0].tools.some((t:any)=>t.name==='list_targets'));
+  assert.ok(seen[0].tools.some((t:any)=>t.name==='end_call'));
   assert.ok(seen[1].messages.some((m:any)=>m.role==='tool'));
   assert.ok(seen.at(-1).messages.filter((m:any)=>m.role==='user').length>=2);
 });
