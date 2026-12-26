@@ -348,6 +348,7 @@ export const api = {
       body: JSON.stringify(data),
     }),
   getLiveResults: () => req<LiveResults>('/api/experiments/live/results'),
+  liveExportUrl: `${BASE}/api/experiments/live/export`,
   voteOnExperimentClip: (
     id: string,
     data: { scenario: string; turnIndex: number; armA: string; armB: string; winner: 'A' | 'B' | 'tie' },

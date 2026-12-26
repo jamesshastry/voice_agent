@@ -7,7 +7,7 @@ Vercel can do it, so Fly is now an option rather than a need.
 ## The shape
 
 1. **Vercel Services**, one project from the repository root. The checked-in
-   `vercel.json` routes `/api` to `apps/server` and everything else to
+   `vercel.json` routes `/api` and `/healthz` to the `server` service in `apps/server` and everything else to
    `apps/web`. Don't import the container that the import screen detects; it's
    the old Fly image and it duplicates the API.
 2. **Neon Postgres** for calls, ratings, and replay runs.

@@ -276,7 +276,7 @@ export function LiveExperimentsPage(): JSX.Element {
           <Section padding={4}>
             <VStack gap={3}>
               <Text type="large">Results so far</Text>
-              <a className="route-link" href="/api/experiments/live/export">Export one file</a>
+              <a className="route-link" href={api.liveExportUrl}>Export one file</a>
               {results?.warning && <Text type="supporting">{results.warning}</Text>}
               {results?.winner && <Text>Leading face: {results.winner}. Check the numbers below before you believe it.</Text>}
               {!results?.arms.length && <Text type="supporting">No finished calls yet.</Text>}
