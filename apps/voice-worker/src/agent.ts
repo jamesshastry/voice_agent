@@ -66,7 +66,12 @@ export default defineAgent({
       baseURL: cfg.apiUrl,
       maxRetries: 0,
       timeout: 45_000,
-      defaultHeaders: { 'x-session-id': meta.sessionId },
+      defaultHeaders: {
+        'x-session-id': meta.sessionId,
+        ...(process.env.VERCEL_PROTECTION_BYPASS
+          ? { 'x-vercel-protection-bypass': process.env.VERCEL_PROTECTION_BYPASS }
+          : {}),
+      },
       fetch: (_input, init) => fetch(cfg.llmUrl, init),
     });
 
@@ -126,7 +131,13 @@ export default defineAgent({
       try {
         await fetch(`${cfg.apiUrl}/api/experiments/live/sessions/${encodeURIComponent(meta.sessionId)}/worker-metrics`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.llmSecret}` },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${cfg.llmSecret}`,
+            ...(process.env.VERCEL_PROTECTION_BYPASS
+              ? { 'x-vercel-protection-bypass': process.env.VERCEL_PROTECTION_BYPASS }
+              : {}),
+          },
           body: JSON.stringify({ events: trace.all(), durationMs: Date.now() - dispatchedAt }),
           signal: AbortSignal.timeout(10_000),
         });
