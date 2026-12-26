@@ -11,6 +11,7 @@ import { NewTaskPage } from './pages/NewTaskPage.js';
 import { TasksPage } from './pages/TasksPage.js';
 import { TaskDetailPage } from './pages/TaskDetailPage.js';
 import { ExperimentsPage } from './pages/ExperimentsPage.js';
+import { LiveExperimentsPage } from './pages/LiveExperimentsPage.js';
 
 const RouterAnchor = forwardRef(function RouterAnchor(
   { href, ...props }: ComponentProps<'a'>,
@@ -48,8 +49,14 @@ export function App(): JSX.Element {
               <SideNavItem
                 label="Experiments"
                 href="/experiments"
-                isSelected={location.pathname.startsWith('/experiments')}
+                isSelected={location.pathname === '/experiments'}
                 icon="arrowsUpDown"
+              />
+              <SideNavItem
+                label="Live avatars"
+                href="/experiments/live"
+                isSelected={location.pathname === '/experiments/live'}
+                icon="microphone"
               />
             </SideNavSection>
             <SideNavSection title="Directory">
@@ -78,6 +85,7 @@ export function App(): JSX.Element {
           <Route path="/people" element={<PeoplePage />} />
           <Route path="/businesses" element={<BusinessesPage />} />
           <Route path="/experiments" element={<ExperimentsPage />} />
+          <Route path="/experiments/live" element={<LiveExperimentsPage />} />
           <Route path="/profile" element={<ProfilePage />} />
         </Routes>
         </div>

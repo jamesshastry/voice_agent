@@ -1,5 +1,6 @@
 import type { AgentDef } from '../agents/types.js';
 import { MetricsCollector } from './metrics.js';
+import { SentenceQueue } from './sentences.js';
 import type { VoiceBrain, VoiceBrainCallbacks } from './types.js';
 import type { LlmProvider, SttProvider, TtsProvider } from './providers/types.js';
 
@@ -7,6 +8,7 @@ export class CascadedVoiceBrain implements VoiceBrain {
   private readonly inputChunks: Buffer[] = [];
   private readonly metrics = new MetricsCollector();
   private cancelled = false;
+  private controller = new AbortController();
 
   constructor(
     private readonly opts: {
@@ -38,39 +40,57 @@ export class CascadedVoiceBrain implements VoiceBrain {
     this.opts.callbacks.onMetric(this.metrics.mark('stt_final', { provider: this.opts.stt.id }));
     this.opts.callbacks.onTranscriptDelta('user', stt.text);
 
+    // The voice starts on the first sentence while the model keeps writing.
+    // Waiting for the whole answer would measure a path nobody ships.
+    this.controller = new AbortController();
+    const queue = new SentenceQueue();
+    const speaking: string[] = [];
     let sawFirstToken = false;
+    let sawFirstAudio = false;
+    let speakChain = Promise.resolve();
+    const speak = (sentence: string) => {
+      speaking.push(sentence);
+      speakChain = speakChain.then(async () => {
+        if (this.cancelled) return;
+        for await (const chunk of this.opts.tts.synthesize(sentence, this.controller.signal)) {
+          if (this.cancelled) return;
+          if (!sawFirstAudio) {
+            sawFirstAudio = true;
+            this.opts.callbacks.onMetric(this.metrics.mark('tts_first_byte', { provider: this.opts.tts.id }));
+            this.opts.callbacks.onMetric(this.metrics.mark('agent_first_audio'));
+          }
+          this.opts.callbacks.onAudioOut(chunk);
+        }
+      });
+    };
     const llm = await this.opts.llm.streamChat({
       systemPrompt: this.opts.agent.buildSystemPrompt(),
       messages: [{ role: 'user', content: stt.text }],
+      signal: this.controller.signal,
       onToken: (token) => {
         if (!sawFirstToken) {
           sawFirstToken = true;
           this.opts.callbacks.onMetric(this.metrics.mark('llm_first_token', { provider: this.opts.llm.id }));
         }
         this.opts.callbacks.onTranscriptDelta('agent', token);
+        for (const sentence of queue.push(token)) speak(sentence);
       },
     });
-    this.opts.callbacks.onMetric(this.metrics.mark('llm_last_token', { provider: this.opts.llm.id }));
-
-    let sawFirstAudio = false;
-    for await (const chunk of this.opts.tts.synthesize(llm.text)) {
-      if (this.cancelled) break;
-      if (!sawFirstAudio) {
-        sawFirstAudio = true;
-        this.opts.callbacks.onMetric(this.metrics.mark('tts_first_byte', { provider: this.opts.tts.id }));
-        this.opts.callbacks.onMetric(this.metrics.mark('agent_first_audio'));
-      }
-      this.opts.callbacks.onAudioOut(chunk);
-    }
+    this.opts.callbacks.onMetric(this.metrics.mark('llm_last_token', { provider: this.opts.llm.id, inputTokens: llm.inputTokens ?? 0, outputTokens: llm.outputTokens ?? 0 }));
+    for (const sentence of queue.flush()) speak(sentence);
+    await speakChain;
+    void speaking;
   }
 
   cancel(): void {
     this.cancelled = true;
+    this.controller.abort();
     this.opts.callbacks.onMetric(this.metrics.mark('agent_audio_stopped'));
   }
 
   close(): void {
     this.cancelled = true;
+    this.controller.abort();
     this.opts.callbacks.onEnded?.();
   }
 }

@@ -125,3 +125,19 @@ body {
     width: 100%;
   }
 }
+
+.live-stage {
+  background: var(--color-background-muted);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-container);
+  display: grid;
+  gap: var(--spacing-2);
+  padding: var(--spacing-3);
+}
+
+.live-video {
+  aspect-ratio: 16 / 9;
+  background: #111;
+  border-radius: var(--radius-element);
+  width: 100%;
+}

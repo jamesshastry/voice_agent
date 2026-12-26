@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { prisma } from '../db/client.js';
 import { requireUser } from './_helpers.js';
 import { cancelTaskForUser, createTaskForUser, TaskServiceError } from '../tasks/service.js';
+import { twilioConfigured } from '../integrations/twilio.js';
 import { dispatcher } from '../orchestration/OutreachDispatcher.js';
 
 export const taskRoutes: FastifyPluginAsync = async (app) => {
@@ -41,6 +42,9 @@ export const taskRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.post('/api/tasks', async (req, reply) => {
+    if (!twilioConfigured) {
+      return reply.status(503).send({ error: 'Phone tasks need Twilio keys and a number. Live avatars and replay work without them.' });
+    }
     const user = await requireUser();
     try {
       return reply.status(201).send(await createTaskForUser(user.id, req.body));

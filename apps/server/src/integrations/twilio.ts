@@ -1,7 +1,22 @@
 import twilio from 'twilio';
 import { config } from '../config.js';
 
-export const twilioClient = twilio(config.TWILIO_ACCOUNT_SID, config.TWILIO_AUTH_TOKEN);
+const real = (v?: string) => Boolean(v?.trim() && !/your[-_]|xxx|example/i.test(v));
+export const twilioConfigured =
+  real(config.TWILIO_ACCOUNT_SID) && real(config.TWILIO_AUTH_TOKEN) && real(config.TWILIO_PHONE_NUMBER);
+
+let client: ReturnType<typeof twilio> | null = null;
+function twilioClient() {
+  if (!twilioConfigured) {
+    throw new Error('Phone calls need TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_PHONE_NUMBER. Live avatars and replay do not.');
+  }
+  client ??= twilio(config.TWILIO_ACCOUNT_SID, config.TWILIO_AUTH_TOKEN);
+  return client;
+}
+function fromNumber(): string {
+  twilioClient();
+  return config.TWILIO_PHONE_NUMBER as string;
+}
 
 export interface PlaceCallOpts {
   to: string; // E.164
@@ -12,9 +27,9 @@ export interface PlaceCallOpts {
 export async function placeCall(opts: PlaceCallOpts): Promise<{ sid: string }> {
   const url = `${config.PUBLIC_BASE_URL}/twilio/voice/answered?attemptId=${opts.attemptId}`;
   const statusCallback = `${config.PUBLIC_BASE_URL}/twilio/voice/status?attemptId=${opts.attemptId}`;
-  const call = await twilioClient.calls.create({
+  const call = await twilioClient().calls.create({
     to: opts.to,
-    from: config.TWILIO_PHONE_NUMBER,
+    from: fromNumber(),
     url,
     statusCallback,
     statusCallbackEvent: ['initiated', 'ringing', 'answered', 'completed'],
@@ -26,9 +41,9 @@ export async function placeCall(opts: PlaceCallOpts): Promise<{ sid: string }> {
 
 export async function placeNotificationCall(opts: { to: string; taskId: string }): Promise<{ sid: string }> {
   const url = `${config.PUBLIC_BASE_URL}/twilio/voice/notify?taskId=${opts.taskId}`;
-  const call = await twilioClient.calls.create({
+  const call = await twilioClient().calls.create({
     to: opts.to,
-    from: config.TWILIO_PHONE_NUMBER,
+    from: fromNumber(),
     url,
     method: 'POST',
   });
@@ -36,7 +51,7 @@ export async function placeNotificationCall(opts: { to: string; taskId: string }
 }
 
 export async function cancelCall(callSid: string): Promise<void> {
-  await twilioClient.calls(callSid).update({ status: 'completed' });
+  await twilioClient().calls(callSid).update({ status: 'completed' });
 }
 
 export interface SendSmsOpts {
@@ -45,9 +60,9 @@ export interface SendSmsOpts {
 }
 
 export async function sendSms(opts: SendSmsOpts): Promise<{ sid: string }> {
-  const message = await twilioClient.messages.create({
+  const message = await twilioClient().messages.create({
     to: opts.to,
-    from: config.TWILIO_PHONE_NUMBER,
+    from: fromNumber(),
     body: opts.body,
     statusCallback: `${config.PUBLIC_BASE_URL}/twilio/sms/status`,
   });
@@ -85,7 +100,7 @@ export function bridgeOrchestratorToMediaStream(conversationId: string): string 
  * MediaBridge normally sends in-band tones to preserve the live AI session.
  */
 export async function sendDtmfDigits(callSid: string, digits: string): Promise<void> {
-  await twilioClient.calls(callSid).update({
+  await twilioClient().calls(callSid).update({
     twiml: `<Response><Play digits="${digits}"/></Response>`,
   });
 }

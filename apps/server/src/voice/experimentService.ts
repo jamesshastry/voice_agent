@@ -85,7 +85,7 @@ export async function executeReplayExperiment(
     const result = await runReplay({
       runId,
       fixturesRoot: path.join(projectRoot, 'fixtures'),
-      runsRoot: path.join(projectRoot, 'runs'),
+      runsRoot: process.env.VERCEL ? '/tmp/voice-agent-runs' : path.join(projectRoot, 'runs'),
       manifest,
     });
     await generateReports(result.runId, {
@@ -118,12 +118,13 @@ export async function runReplayExperiment(
   return executeReplayExperiment(started.runId, started.manifest);
 }
 
-function isArmConfigured(arm: { architecture?: string; stt?: string; tts?: string }): boolean {
+function isArmConfigured(arm: { architecture?: string; stt?: string; llm?: string; tts?: string }): boolean {
   if (arm.architecture === 'browser-webrtc' || arm.architecture === 'vendor-e2e') return false;
   if (arm.stt?.startsWith('deepgram') && !config.DEEPGRAM_API_KEY) return false;
-  if (arm.tts?.startsWith('elevenlabs') && (!config.ELEVENLABS_API_KEY || !config.ELEVENLABS_VOICE_ID)) {
+  if (arm.tts?.startsWith('elevenlabs') && (!(config.ELEVENLABS_API_KEY || config.ELEVEN_API_KEY) || !config.ELEVENLABS_VOICE_ID)) {
     return false;
   }
+  if (arm.llm?.startsWith('anthropic') && !config.ANTHROPIC_API_KEY) return false;
   return true;
 }
 

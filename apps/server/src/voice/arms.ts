@@ -38,6 +38,15 @@ export const DEFAULT_ARMS: readonly ArmConfig[] = [
     tts: 'elevenlabs:eleven_flash_v2_5',
   },
   {
+    id: 'cascaded-anthropic',
+    label: 'Cascaded OpenAI speech + Anthropic Haiku',
+    architecture: 'cascaded',
+    path: 'server-WS',
+    stt: 'openai:gpt-4o-transcribe',
+    llm: 'anthropic:claude-haiku-5-5',
+    tts: 'openai:gpt-4o-mini-tts',
+  },
+  {
     id: 'browser-webrtc',
     label: 'Browser WebRTC S2S',
     architecture: 'browser-webrtc',

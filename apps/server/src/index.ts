@@ -16,11 +16,13 @@ import { twilioVoiceRoutes } from './api/twilio-voice.js';
 import { twilioSmsRoutes } from './api/twilio-sms.js';
 import { mediaStreamRoutes } from './api/media-stream.js';
 import { experimentRoutes } from './api/experiments.js';
+import { liveRoutes } from './api/live.js';
 import { conversationRoutes } from './api/conversations.js';
 
 import { startTaskWorker, stopTaskWorker } from './orchestration/TaskWorker.js';
 import { startNotifier } from './orchestration/Notifier.js';
 import { scheduleQueue } from './orchestration/ScheduleQueue.js';
+import { twilioConfigured } from './integrations/twilio.js';
 
 async function bootstrap(): Promise<void> {
   const app = Fastify({
@@ -67,10 +69,14 @@ async function bootstrap(): Promise<void> {
   await app.register(twilioSmsRoutes);
   await app.register(mediaStreamRoutes);
   await app.register(experimentRoutes);
+  await app.register(liveRoutes);
 
-  // Background workers
-  startTaskWorker();
-  startNotifier();
+  // Phone work is the only always-on part. Without Twilio, this is a plain
+  // request-and-response API, so Vercel can run it and Fly isn't needed.
+  if (twilioConfigured && !process.env.VERCEL) {
+    startTaskWorker();
+    startNotifier();
+  }
 
   // Start listening
   await app.listen({ port: config.SERVER_PORT, host: config.SERVER_HOST });

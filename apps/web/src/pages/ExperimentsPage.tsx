@@ -46,6 +46,7 @@ const ALL_ARMS = [
   { value: 's2s-cedar-fast-vad', label: 'S2S cedar fast VAD' },
   { value: 'cascaded-openai', label: 'Cascaded OpenAI' },
   { value: 'cascaded-deepgram-elevenlabs', label: 'Cascaded Deepgram + ElevenLabs' },
+  { value: 'cascaded-anthropic', label: 'Cascaded Anthropic Haiku' },
 ];
 
 interface TurnRow extends Record<string, unknown> {

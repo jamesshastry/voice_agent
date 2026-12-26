@@ -1,3 +1,4 @@
+import { AnthropicLlm } from './AnthropicLlm.js';
 import { DeepgramStt } from './DeepgramStt.js';
 import { ElevenLabsTts } from './ElevenLabsTts.js';
 import { OpenAiLlm } from './OpenAiLlm.js';
@@ -13,6 +14,7 @@ export function getSttProvider(id: string): SttProvider {
 
 export function getLlmProvider(id: string): LlmProvider {
   if (id.startsWith('openai')) return new OpenAiLlm(id.split(':')[1]);
+  if (id.startsWith('anthropic')) return new AnthropicLlm(id.split(':')[1] || undefined);
   throw new Error(`Unknown LLM provider: ${id}`);
 }
 

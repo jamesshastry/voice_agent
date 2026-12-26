@@ -9,11 +9,11 @@ export class ElevenLabsTts implements TtsProvider {
   }
 
   isAvailable(): boolean {
-    return Boolean(config.ELEVENLABS_API_KEY && config.ELEVENLABS_VOICE_ID);
+    return Boolean((config.ELEVENLABS_API_KEY || config.ELEVEN_API_KEY) && config.ELEVENLABS_VOICE_ID);
   }
 
-  async *synthesize(text: string): AsyncIterable<Buffer> {
-    if (!config.ELEVENLABS_API_KEY || !config.ELEVENLABS_VOICE_ID) {
+  async *synthesize(text: string, signal?: AbortSignal): AsyncIterable<Buffer> {
+    if (!(config.ELEVENLABS_API_KEY || config.ELEVEN_API_KEY) || !config.ELEVENLABS_VOICE_ID) {
       throw new Error('ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID are required');
     }
     const response = await fetch(
@@ -21,13 +21,14 @@ export class ElevenLabsTts implements TtsProvider {
       {
         method: 'POST',
         headers: {
-          'xi-api-key': config.ELEVENLABS_API_KEY,
+          'xi-api-key': (config.ELEVENLABS_API_KEY || config.ELEVEN_API_KEY) as string,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
           text,
           model_id: this.model,
         }),
+        signal,
       },
     );
     if (!response.ok || !response.body) {

@@ -27,7 +27,7 @@ export class OpenAiLlm implements LlmProvider {
           content: msg.content,
         })),
       ],
-    });
+    }, { signal: input.signal });
 
     let text = '';
     for await (const chunk of stream) {

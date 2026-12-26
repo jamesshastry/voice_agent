@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "workspaces": [
-    "apps/*"
+    "apps/server",
+    "apps/web"
   ],
   "scripts": {
     "dev": "concurrently -n server,web -c blue,green \"npm run dev -w apps/server\" \"npm run dev -w apps/web\"",
@@ -15,7 +16,11 @@
     "db:migrate": "npm run db:migrate -w apps/server",
     "db:seed": "npm run db:seed -w apps/server",
     "experiment:replay": "npm run experiment:replay -w apps/server",
-    "fixtures:generate": "npm run fixtures:generate -w apps/server"
+    "fixtures:generate": "npm run fixtures:generate -w apps/server",
+    "dev:worker": "npm --prefix apps/voice-worker run dev",
+    "worker:install": "npm --prefix apps/voice-worker install",
+    "worker:check": "npm --prefix apps/voice-worker run typecheck && npm --prefix apps/voice-worker test",
+    "dev:all": "concurrently -n server,web,worker -c blue,green,magenta \"npm run dev -w apps/server\" \"npm run dev -w apps/web\" \"npm run dev:worker\""
   },
   "devDependencies": {
     "@astryxdesign/cli": "^0.1.2",

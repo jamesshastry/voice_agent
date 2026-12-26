@@ -197,6 +197,55 @@ export interface ExperimentVote {
   createdAt: string;
 }
 
+export interface LiveSetup {
+  checks: Record<string, { state: 'ready' | 'missing' | 'error' | 'unknown'; detail: string }>;
+  agentName: string;
+  workerRegion: string;
+  limits: {
+    sessionSeconds: number;
+    dailyCalls: number;
+    dailyCallsPerPerson: number;
+    monthlyBudgetUsd: number;
+  };
+  arms: Array<{
+    id: string;
+    provider: string;
+    label: string;
+    note: string;
+    keyUrl: string | null;
+    state: 'ready' | 'missing-keys' | 'not-built';
+    missing: string[];
+    maxCallUsd: number;
+  }>;
+}
+
+export interface LiveSessionStart {
+  sessionId: string;
+  serverUrl: string;
+  participantToken: string;
+  arm: string;
+  provider: string;
+  sessionSeconds: number;
+  maxCallUsd: number;
+  workerRegion: string;
+}
+
+export interface LiveResults {
+  winner: string | null;
+  warning: string | null;
+  arms: Array<{
+    arm: string; provider: string; calls: number; people: number; ratings: number;
+    whole: number | null; voice: number | null; face: number | null;
+    idle: number | null; lipSync: number | null;
+    medianFirstAudioMs: number | null; medianFirstVideoMs: number | null;
+    medianDurationMs: number | null; reservedUsd: number; regions: string[]; medianResponseMs: number|null; medianLlmTtftMs: number|null; medianTtsTtfbMs: number|null; medianEndOfUtteranceMs: number|null; splitTurns: number; interruptions: number; estimatedUsd: number|null;
+  }>;
+  sessions: Array<{
+    id: string; arm: string; participant: string; status: string;
+    endReason: string | null; rating: string | null; createdAt: string;
+  }>;
+}
+
 // ─── Endpoints ───────────────────────────────────────────────────────────────
 
 export const api = {
@@ -272,6 +321,34 @@ export const api = {
   getExperimentRun: (id: string) => req<ExperimentRun>(`/api/experiments/runs/${id}`),
   experimentClipUrl: (runId: string, turnId: string) =>
     `${BASE}/api/experiments/runs/${encodeURIComponent(runId)}/turns/${encodeURIComponent(turnId)}/audio`,
+  getLiveSetup: () => req<LiveSetup>('/api/experiments/live/setup'),
+  startLiveSession: (data: { armId: string; participant: string; testCall?: boolean }) =>
+    req<LiveSessionStart>('/api/experiments/live/sessions', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  endLiveSession: (
+    id: string,
+    data: {
+      endReason: 'person-left' | 'limit' | 'error';
+      transcript?: Array<{ role: 'user' | 'assistant'; text: string }>;
+      metrics?: Record<string, number>;
+    },
+  ) =>
+    req<{ ok: true }>(`/api/experiments/live/sessions/${encodeURIComponent(id)}/end`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  rateLiveSession: (
+    id: string,
+    data: { whole: number; voice: number; face: number | null; idle: number | null; lipSync: number | null; notes: string },
+  ) =>
+    req<{ ok: true }>(`/api/experiments/live/sessions/${encodeURIComponent(id)}/rating`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  getLiveResults: () => req<LiveResults>('/api/experiments/live/results'),
+  liveExportUrl: `${BASE}/api/experiments/live/export`,
   voteOnExperimentClip: (
     id: string,
     data: { scenario: string; turnIndex: number; armA: string; armB: string; winner: 'A' | 'B' | 'tie' },
