@@ -136,6 +136,7 @@ test('cascaded history and tool results reach the next turn', async () => {
       if(round===1) return {text:'',toolCalls:[{id:'1',name:'end_call',args:{}}]};
       input.onToken('Here is the result. '); return {text:'Here is the result. '};}} as any,
     tts:{id:'tts',isAvailable:()=>true,synthesize:async function*(){yield Buffer.alloc(4800)}} as any,
+    toolsOverride:[{name:'end_call',description:'end',parameters:{type:'object'},schema:{parse:(x:any)=>x},execute:async()=>({acknowledged:true})}],
     callbacks:{onMetric:()=>{},onAudioOut:()=>{},onTranscriptDelta:()=>{},onToolCalled:()=>{}},
   });
   await brain.connect(); brain.pushAudio(Buffer.alloc(4800)); await brain.commitAudio();

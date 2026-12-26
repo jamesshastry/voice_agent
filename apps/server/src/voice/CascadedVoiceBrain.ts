@@ -18,6 +18,7 @@ export class CascadedVoiceBrain implements VoiceBrain {
       llm: LlmProvider;
       tts: TtsProvider;
       callbacks: VoiceBrainCallbacks;
+      toolsOverride?: any[];
     },
   ) {}
 
@@ -65,8 +66,9 @@ export class CascadedVoiceBrain implements VoiceBrain {
       });
     };
     this.history.push({ role:'user', content:stt.text });
-    const {getTool,getToolsByName}=await import('../tools/index.js');
-    const tools=getToolsByName(this.opts.agent.tools).map(t=>({name:t.name,description:t.description,parameters:t.parameters??{type:'object',additionalProperties:true}}));
+    const registry=this.opts.toolsOverride ? null : await import('../tools/index.js');
+    const defs=this.opts.toolsOverride ?? registry!.getToolsByName(this.opts.agent.tools);
+    const tools=defs.map((t:any)=>({name:t.name,description:t.description,parameters:t.parameters??{type:'object',additionalProperties:true}}));
     let llm:any;
     for (let round=0; round<4; round++) {
       llm = await this.opts.llm.streamChat({
@@ -84,7 +86,7 @@ export class CascadedVoiceBrain implements VoiceBrain {
         this.opts.callbacks.onToolCalled?.(call.name,call.args);
         this.opts.callbacks.onMetric(this.metrics.mark('tool_called',{name:call.name}));
         let result:unknown;
-        try { const tool=getTool(call.name); result=await tool.execute(tool.schema.parse(call.args),{userId:'experiment'}); }
+        try { const tool=defs.find((t:any)=>t.name===call.name) ?? registry!.getTool(call.name); result=await tool.execute(tool.schema.parse(call.args),{userId:'experiment'}); }
         catch(err){ result={error:String(err)}; }
         this.history.push({role:'tool',toolCallId:call.id,content:JSON.stringify(result)});
       }
