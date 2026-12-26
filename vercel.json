@@ -4,25 +4,37 @@
     "server": {
       "root": "apps/server",
       "framework": "fastify",
-      "buildCommand": "npm run db:generate"
+      "buildCommand": "npm run build"
     },
     "web": {
       "root": "apps/web",
-      "framework": "vite"
+      "framework": "vite",
+      "rewrites": [
+        {
+          "source": "/(.*)",
+          "destination": "/index.html"
+        }
+      ]
     }
   },
   "rewrites": [
     {
       "source": "/api/(.*)",
-      "destination": { "service": "server" }
+      "destination": {
+        "service": "server"
+      }
     },
     {
       "source": "/healthz",
-      "destination": { "service": "server" }
+      "destination": {
+        "service": "server"
+      }
     },
     {
       "source": "/(.*)",
-      "destination": { "service": "web" }
+      "destination": {
+        "service": "web"
+      }
     }
   ]
 }
