@@ -7,7 +7,7 @@ import { RoomServiceClient } from 'livekit-server-sdk';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { prisma } from '../db/client.js';
-import { brainRequest, sameSecret, toTurns } from '../voice/live/brain.js';
+import { MAX_TEXT_MESSAGES, brainRequest, countUserMessages, sameSecret, toTurns } from '../voice/live/brain.js';
 import { capMessage } from '../voice/live/caps.js';
 import {
   armStatuses,
@@ -305,7 +305,7 @@ export const liveRoutes: FastifyPluginAsync = async (app) => {
     if (!settings.present.has('OPENAI_API_KEY')) return reply.status(503).send({ error: 'Text needs OPENAI_API_KEY.' });
     const turns = toTurns(body.messages);
     if (!turns) return reply.status(400).send({ error: 'Write a message first.' });
-    if (turns.filter((t)=>t.role==='user').length > 20) return reply.status(429).send({ error: 'This text conversation has reached its limit.' });
+    if (countUserMessages(body.messages) > MAX_TEXT_MESSAGES) return reply.status(429).send({ error: `This text conversation has reached ${MAX_TEXT_MESSAGES} messages.` });
     const upstream = await fetch('https://api.openai.com/v1/chat/completions', {
       method:'POST', headers:{'Content-Type':'application/json',Authorization:`Bearer ${config.OPENAI_API_KEY}`},
       body: JSON.stringify(brainRequest(config.OPENAI_TEXT_MODEL, turns, false)), signal: AbortSignal.timeout(30_000),

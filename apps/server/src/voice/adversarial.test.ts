@@ -145,3 +145,12 @@ test('cascaded history and tool results reach the next turn', async () => {
   assert.ok(seen[1].messages.some((m:any)=>m.role==='tool'));
   assert.ok(seen.at(-1).messages.filter((m:any)=>m.role==='user').length>=2);
 });
+
+import { MAX_TEXT_MESSAGES, countUserMessages } from './live/brain.js';
+test('text allows 100 messages while model context stays bounded', () => {
+  const messages=Array(100).fill(0).flatMap((_,i)=>[{role:'user',content:`q${i}`},{role:'assistant',content:'a'}]);
+  messages.push({role:'user',content:'last'});
+  assert.equal(MAX_TEXT_MESSAGES,100);
+  assert.equal(countUserMessages(messages),101);
+  assert.ok((toTurns(messages)?.length ?? 99) <= 24);
+});

@@ -23,6 +23,7 @@ export interface ChatTurn {
 }
 
 const MAX_TURNS = 24;
+export const MAX_TEXT_MESSAGES = 100;
 const MAX_TURN_CHARS = 2_000;
 
 /** Compare secrets without leaking their length through timing. */
@@ -65,6 +66,10 @@ export function toTurns(raw: unknown): ChatTurn[] | null {
   const kept = turns.slice(-MAX_TURNS);
   while (kept.length && kept[0]?.role !== 'user') kept.shift();
   return kept.length && kept[kept.length - 1]?.role === 'user' ? kept : null;
+}
+
+export function countUserMessages(raw: unknown): number {
+  return Array.isArray(raw) ? raw.filter((m:any)=>m?.role==='user' && contentText(m.content).trim()).length : 0;
 }
 
 /** The request we send the model. The worker doesn't choose any of this. */
