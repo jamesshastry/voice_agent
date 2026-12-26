@@ -23,6 +23,7 @@ export interface SessionLike {
   metrics: string | null;
   rating: string | null;
   reservedMicros: number;
+  costMicros?: number | null;
   workerRegion: string;
 }
 
@@ -71,6 +72,13 @@ export interface ArmResults {
   medianFirstVideoMs: number | null;
   medianDurationMs: number | null;
   reservedUsd: number;
+  medianResponseMs: number | null;
+  medianLlmTtftMs: number | null;
+  medianTtsTtfbMs: number | null;
+  medianEndOfUtteranceMs: number | null;
+  splitTurns: number;
+  interruptions: number;
+  estimatedUsd: number | null;
   regions: string[];
 }
 
@@ -85,9 +93,10 @@ export function compareArms(sessions: SessionLike[]): {
 
   const arms: ArmResults[] = [...byArm.entries()].map(([arm, group]) => {
     const ratings = group.map((s) => parse<LiveRating>(s.rating)).filter(Boolean) as LiveRating[];
-    const metrics = group
-      .map((s) => parse<Record<string, number>>(s.metrics))
-      .filter(Boolean) as Array<Record<string, number>>;
+    const boxes = group.map((s) => parse<Record<string, any>>(s.metrics) ?? {});
+    const metrics = boxes.map((b) => (b.browser ?? b) as Record<string, number>);
+    const worker = boxes.map((b) => b.worker?.summary).filter(Boolean) as Array<Record<string, any>>;
+    const w = (key: string) => worker.map((x) => x[key]).filter((v): v is number => typeof v === 'number');
     const pick = (key: string) =>
       metrics.map((m) => m[key]).filter((v): v is number => typeof v === 'number');
     const score = (key: 'whole' | 'voice' | 'face' | 'idle' | 'lipSync') =>
@@ -107,6 +116,13 @@ export function compareArms(sessions: SessionLike[]): {
       medianFirstVideoMs: median(pick('firstVideoMs')),
       medianDurationMs: median(pick('durationMs')),
       reservedUsd: Number((group.reduce((sum, s) => sum + s.reservedMicros, 0) / 1_000_000).toFixed(2)),
+      medianResponseMs: median(worker.flatMap((x) => Array.isArray(x.responseMs) ? x.responseMs : [])),
+      medianLlmTtftMs: median(w('llmTtftMs')),
+      medianTtsTtfbMs: median(w('ttsTtfbMs')),
+      medianEndOfUtteranceMs: median(w('endOfUtteranceDelayMs')),
+      splitTurns: w('splitTurns').reduce((a,b)=>a+b,0),
+      interruptions: w('interruptions').reduce((a,b)=>a+b,0),
+      estimatedUsd: group.some((s)=>s.costMicros) ? Number((group.reduce((n,s)=>n+(s.costMicros??0),0)/1_000_000).toFixed(2)) : null,
       regions: [...new Set(group.map((s) => s.workerRegion))],
     };
   });

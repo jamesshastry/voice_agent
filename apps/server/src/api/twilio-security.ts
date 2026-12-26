@@ -7,6 +7,10 @@ export async function validateTwilioWebhook(
   request: FastifyRequest,
   reply: FastifyReply,
 ): Promise<void> {
+  if (!config.TWILIO_AUTH_TOKEN?.trim()) {
+    await reply.status(503).send({ error: 'Twilio is not configured on this deployment.' });
+    return;
+  }
   if (!config.TWILIO_VALIDATE_SIGNATURES) return;
 
   const header = request.headers['x-twilio-signature'];

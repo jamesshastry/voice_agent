@@ -32,7 +32,32 @@ export async function generateReports(runId: string, output: { markdownPath: str
   await writeFile(output.htmlPath, htmlDashboard(run.name, rows, manifest.statsSeed ?? 1));
 }
 
-function markdownReport(name: string, rows: readonly Row[], manifest: Partial<ExperimentManifest>, seed: number): string {
+export function recommendationLines(rows: readonly Row[]): string[] {
+  if (!rows.length) return ['', '## Recommendation', '', 'No finished turns yet, so there is nothing to recommend.'];
+  const arms = [...new Set(rows.map((r) => r.arm))];
+  const summary = arms.map((arm) => {
+    const group = rows.filter((r) => r.arm === arm);
+    const delays = group.map((r) => r.metrics.e2eLatencyMs).filter(isNumber).sort((a,b)=>a-b);
+    return { arm, n: group.length, median: delays.length ? delays[Math.floor(delays.length/2)] as number : null,
+      errors: group.reduce((n,r)=>n+(r.metrics.errorCount??0),0),
+      wins: [...new Set(group.map(r=>r.scenario))].filter((scenario) => {
+        const rivals = rows.filter(r=>r.scenario===scenario);
+        const best = Math.min(...rivals.map(r=>r.metrics.e2eLatencyMs ?? Infinity));
+        return group.some(r=>r.scenario===scenario && r.metrics.e2eLatencyMs===best);
+      }).length };
+  }).filter((a)=>a.median!==null).sort((a,b)=>(a.median??0)-(b.median??0));
+  const best = summary[0];
+  if (!best) return ['', '## Recommendation', '', 'No arm produced first audio, so there is nothing to recommend.'];
+  const small = summary.some((a)=>a.n < 5);
+  return ['', '## Recommendation', '',
+    small ? `Too early to choose. ${best.arm} was fastest here, but at least one arm has fewer than five turns.` : `Use ${best.arm} for the next test. It had the fastest typical delay.`,
+    '', ...summary.map((a)=>`- ${a.arm}: ${a.n} turns, typical delay ${format(a.median)} ms, won ${a.wins} scene${a.wins===1?'':'s'}, ${a.errors} errors.`),
+    '', 'Delay is not the whole decision. Check the listening votes before you buy anything, because a fast voice can still sound wrong.',
+    '', 'Caveat: replay uses recorded turns on this machine and network. A live browser or phone path can rank differently.',
+    '', 'Next experiment: repeat the same scenes on another day, then take the two best arms into live calls.'];
+}
+
+export function markdownReport(name: string, rows: readonly Row[], manifest: Partial<ExperimentManifest>, seed: number): string {
   const groups = groupRows(rows);
   const lines = [`# ${name}`];
   if (manifest.decision) {
@@ -49,6 +74,7 @@ function markdownReport(name: string, rows: readonly Row[], manifest: Partial<Ex
       `Do not use this run for: ${manifest.decision.ignoredMetrics.join(', ')}`,
     );
   }
+  lines.push(...recommendationLines(rows));
   lines.push('', '## Scenario Metrics', '', '| Scenario | Arm | Path | N | p50 E2E | p95 E2E | 95% CI median |', '|---|---|---:|---:|---:|---:|---|');
   for (const [key, group] of groups) {
     const [scenario, arm, path] = key.split('|');

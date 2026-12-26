@@ -19,7 +19,8 @@
     "fixtures:generate": "npm run fixtures:generate -w apps/server",
     "dev:worker": "npm --prefix apps/voice-worker run dev",
     "worker:install": "npm --prefix apps/voice-worker install",
-    "worker:check": "npm --prefix apps/voice-worker run typecheck && npm --prefix apps/voice-worker test"
+    "worker:check": "npm --prefix apps/voice-worker run typecheck && npm --prefix apps/voice-worker test",
+    "dev:all": "concurrently -n server,web,worker -c blue,green,magenta \"npm run dev -w apps/server\" \"npm run dev -w apps/web\" \"npm run dev:worker\""
   },
   "devDependencies": {
     "@astryxdesign/cli": "^0.1.2",

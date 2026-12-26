@@ -12,7 +12,7 @@ const schema = z.object({
   SERVER_PORT: z.coerce.number().int().positive().default(3000),
   SERVER_HOST: z.string().default('0.0.0.0'),
 
-  PUBLIC_BASE_URL: z.string().url(),
+  PUBLIC_BASE_URL: z.string().url().default('http://localhost:3000'),
 
   DATABASE_URL: z.string().min(1),
 
@@ -50,9 +50,14 @@ const schema = z.object({
   LIVE_AVATAR_DAILY_CALLS_PER_PERSON: z.string().optional(),
   LIVE_AVATAR_MONTHLY_BUDGET_USD: z.string().optional(),
 
-  TWILIO_ACCOUNT_SID: z.string().min(1),
-  TWILIO_AUTH_TOKEN: z.string().min(1),
-  TWILIO_PHONE_NUMBER: z.string().regex(/^\+[1-9]\d{6,14}$/, 'must be E.164'),
+  // Phone work is optional. Live avatars and replay run without Twilio.
+  TWILIO_ACCOUNT_SID: z.string().optional(),
+  TWILIO_AUTH_TOKEN: z.string().optional(),
+  TWILIO_PHONE_NUMBER: z
+    .string()
+    .regex(/^\+[1-9]\d{6,14}$/, 'must be E.164')
+    .optional()
+    .or(z.literal('')),
   TWILIO_VALIDATE_SIGNATURES: z
     .enum(['true', 'false'])
     .default('true')

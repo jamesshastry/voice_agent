@@ -17,12 +17,14 @@ import {
   type LiveSettings,
 } from '../voice/live/settings.js';
 import { createLiveRoomToken, dispatchMetadata, newLiveRoom } from '../voice/live/session.js';
-import { endLiveSession, reserveLiveSession } from '../voice/live/store.js';
+import { endLiveSession, reserveLiveSession, saveWorkerMetrics } from '../voice/live/store.js';
 import { compareArms, skippedScriptSteps } from '../voice/live/results.js';
+import { estimatedCostMicros, summarizeWorker } from '../voice/live/trace.js';
 
 const sessionSchema = z.object({
   armId: z.string().min(1).max(40),
   participant: z.string().trim().min(1).max(60),
+  testCall: z.boolean().default(false),
 });
 
 const endSchema = z.object({
@@ -126,7 +128,8 @@ export const liveRoutes: FastifyPluginAsync = async (app) => {
 
   app.post('/api/experiments/live/sessions', async (req, reply) => {
     const body = sessionSchema.parse(req.body ?? {});
-    const settings = liveSettings(process.env);
+    const base = liveSettings(process.env);
+    const settings = body.testCall ? { ...base, sessionSeconds: 10 } : base;
     const missing = liveMissing(settings);
     if (missing.length) {
       return reply.status(503).send({
@@ -197,9 +200,33 @@ export const liveRoutes: FastifyPluginAsync = async (app) => {
       sessionId: id,
       endReason: body.endReason,
       transcript: body.transcript,
-      metrics: body.metrics ? { clock: 'browser', ...body.metrics } : undefined,
+      metrics: body.metrics,
     });
     return ended ? { ok: true } : reply.status(404).send({ error: 'That live call is not open.' });
+  });
+
+  app.post('/api/experiments/live/sessions/:id/worker-metrics', async (req, reply) => {
+    const settings = liveSettings(process.env);
+    const auth = req.headers.authorization ?? '';
+    const given = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+    if (!settings.llmSecret || !given || !sameSecret(given, settings.llmSecret)) {
+      return reply.status(401).send({ error: 'Unauthorized' });
+    }
+    const { id } = req.params as { id: string };
+    const body = z.object({
+      durationMs: z.number().finite().min(0).max(3_600_000),
+      events: z.array(z.object({
+        at: z.number().finite().min(0), name: z.string().max(60),
+        data: z.record(z.string().max(60), z.union([z.number().finite(), z.string().max(120), z.boolean()])).optional(),
+      })).max(600),
+    }).parse(req.body ?? {});
+    const session = await prisma.liveSession.findUnique({ where: { id }, select: { arm: true, provider: true } });
+    if (!session) return reply.status(404).send({ error: 'That live call does not exist.' });
+    const summary = summarizeWorker(body.events);
+    const arm = findArm(session.arm);
+    const cost = estimatedCostMicros({ provider: session.provider, durationMs: body.durationMs, summary, costPerMinuteUsd: arm?.costPerMinuteUsd ?? 0 });
+    await saveWorkerMetrics(id, { clock: 'worker', durationMs: body.durationMs, events: body.events, summary, costState: 'estimated-pending-provider' }, cost);
+    return { ok: true, summary };
   });
 
   app.post('/api/experiments/live/sessions/:id/rating', async (req, reply) => {
@@ -240,11 +267,30 @@ export const liveRoutes: FastifyPluginAsync = async (app) => {
       take: 500,
       select: {
         id: true, arm: true, provider: true, participant: true, status: true,
-        endReason: true, metrics: true, rating: true, reservedMicros: true,
+        endReason: true, metrics: true, rating: true, reservedMicros: true, costMicros: true,
         workerRegion: true, createdAt: true,
       },
     });
     return { ...compareArms(sessions), sessions: sessions.slice(0, 30) };
+  });
+
+  app.get('/api/experiments/live/export', async (_req, reply) => {
+    const settings = liveSettings(process.env);
+    const sessions = await prisma.liveSession.findMany({ orderBy: { createdAt: 'asc' }, take: 500 });
+    const results = compareArms(sessions);
+    const lines = [
+      '# Live avatar results', '',
+      `Exported ${new Date().toISOString()}. Worker ${settings.agentName}, region ${settings.workerRegion}.`,
+      `Call limit ${settings.sessionSeconds} seconds. Prices were read on 2026-12-25 and bundle the face, voice, speech input, model, and LiveKit.`,
+      '', results.warning ?? `Leading face: ${results.winner}.`, '',
+      '| Arm | Calls | People | Rated | Whole | First audio | First video | Reply | Split | Est. $ |',
+      '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
+      ...results.arms.map((a) => `| ${a.arm} | ${a.calls} | ${a.people} | ${a.ratings} | ${a.whole ?? 'n/a'} | ${a.medianFirstAudioMs ?? 'n/a'} | ${a.medianFirstVideoMs ?? 'n/a'} | ${a.medianResponseMs ?? 'n/a'} | ${a.splitTurns} | ${a.estimatedUsd ?? 'pending'} |`),
+      '', '## Calls', '',
+      'Browser and worker timings stay separate. No transcript text is included, because results should travel without private words.', '',
+      ...sessions.map((x) => `- ${x.createdAt.toISOString()} ${x.arm} by ${x.participant}, ${x.status}/${x.endReason ?? 'open'}, region ${x.workerRegion}, rating ${x.rating ?? 'none'}, metrics ${x.metrics ?? 'none'}`),
+    ];
+    return reply.type('text/markdown').header('content-disposition', 'attachment; filename="live-avatar-results.md"').send(lines.join('\n') + '\n');
   });
 
   // The shared brain, in the shape the LiveKit worker expects. The worker is

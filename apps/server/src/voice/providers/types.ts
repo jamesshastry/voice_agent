@@ -11,11 +11,12 @@ export interface LlmProvider {
     systemPrompt: string;
     messages: Array<{ role: 'user' | 'assistant'; content: string }>;
     onToken(token: string): void;
+    signal?: AbortSignal;
   }): Promise<{ text: string; inputTokens?: number; outputTokens?: number }>;
 }
 
 export interface TtsProvider {
   id: string;
   isAvailable(): boolean;
-  synthesize(text: string): AsyncIterable<Buffer>;
+  synthesize(text: string, signal?: AbortSignal): AsyncIterable<Buffer>;
 }

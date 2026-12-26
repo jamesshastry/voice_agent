@@ -122,3 +122,30 @@ test('a short transcript flags the script steps it cannot show', () => {
     'interruption', 'long pause', 'hard name', 'impossible request',
   ]);
 });
+
+import { summarizeWorker } from './trace.js';
+import { SentenceQueue } from '../sentences.js';
+
+test('worker timings stay on the worker clock', () => {
+  const s = summarizeWorker([
+    { at: 700, name: 'face_ready' },
+    { at: 1000, name: 'user_state', data: { state: 'speaking' } },
+    { at: 2000, name: 'user_state', data: { state: 'listening' } },
+    { at: 2100, name: 'user_final' },
+    { at: 2200, name: 'user_final' },
+    { at: 2800, name: 'agent_state', data: { state: 'speaking' } },
+    { at: 2900, name: 'metric', data: { type: 'llm_metrics', ttftMs: 400, promptTokens: 10, completionTokens: 5 } },
+    { at: 3000, name: 'metric', data: { type: 'tts_metrics', ttfbMs: 200, charactersCount: 40 } },
+  ]);
+  assert.equal(s.avatarJoinMs, 700);
+  assert.equal(s.medianResponseMs, 800);
+  assert.equal(s.splitTurns, 1);
+  assert.equal(s.llmTtftMs, 400);
+});
+
+test('speech can start before the model finishes', () => {
+  const q = new SentenceQueue();
+  assert.deepEqual(q.push('Hello there. How'), ['Hello there.']);
+  assert.deepEqual(q.push(' are you?'), []);
+  assert.deepEqual(q.flush(), ['How are you?']);
+});

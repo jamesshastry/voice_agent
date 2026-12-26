@@ -29,6 +29,7 @@ import {
   type WorkerConfig,
 } from './config.js';
 import { parseRespellings, speechTransform } from './speech.js';
+import { Trace, flatMetric } from './trace.js';
 
 const GOODBYE_PLAYOUT_MS = 12_000;
 
@@ -57,6 +58,7 @@ export default defineAgent({
     const meta = parseJobMetadata(ctx.job.metadata, `live-${ctx.job.id}`);
     const capSeconds = sessionCapSeconds(cfg.maxSessionSeconds, meta.maxSessionSeconds);
     const dispatchedAt = Date.now();
+    const trace = new Trace(dispatchedAt);
 
     // The shared brain. No retries, because a retried turn would answer twice.
     const client = new OpenAI({
@@ -103,18 +105,47 @@ export default defineAgent({
     session.on(voice.AgentSessionEventTypes.Error, (event) =>
       logger.warn({ error: String(event.error), sessionId: meta.sessionId }, 'live session error'),
     );
-    session.on(voice.AgentSessionEventTypes.Close, (event) =>
-      logger.info(
-        { reason: event.reason, sessionId: meta.sessionId, provider: meta.provider },
-        'live session closed',
-      ),
-    );
+    session.on(voice.AgentSessionEventTypes.UserStateChanged, (e) =>
+      trace.mark('user_state', { state: e.newState }, e.speechTimestamp ?? e.createdAt));
+    session.on(voice.AgentSessionEventTypes.AgentStateChanged, (e) =>
+      trace.mark('agent_state', { state: e.newState }, e.createdAt));
+    session.on(voice.AgentSessionEventTypes.UserInputTranscribed, (e) => {
+      if (e.isFinal) trace.mark('user_final', { characters: e.transcript.length }, e.createdAt);
+    });
+    session.on(voice.AgentSessionEventTypes.MetricsCollected, (e) =>
+      trace.mark('metric', flatMetric(e.metrics), e.createdAt));
+    session.on(voice.AgentSessionEventTypes.AgentFalseInterruption, () => trace.mark('false_interruption'));
+    session.on(voice.AgentSessionEventTypes.OverlappingSpeech, () => trace.mark('overlapping_speech'));
+    session.on(voice.AgentSessionEventTypes.Error, () => trace.mark('error'));
+
+    let reported = false;
+    const report = async (reason: string) => {
+      if (reported) return;
+      reported = true;
+      trace.mark('close', { reason });
+      try {
+        await fetch(`${cfg.apiUrl}/api/experiments/live/sessions/${encodeURIComponent(meta.sessionId)}/worker-metrics`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.llmSecret}` },
+          body: JSON.stringify({ events: trace.all(), durationMs: Date.now() - dispatchedAt }),
+          signal: AbortSignal.timeout(10_000),
+        });
+      } catch (err) {
+        logger.warn({ error: String(err), sessionId: meta.sessionId }, 'worker metrics did not save');
+      }
+    };
+    session.on(voice.AgentSessionEventTypes.Close, (event) => {
+      logger.info({ reason: event.reason, sessionId: meta.sessionId, provider: meta.provider }, 'live session closed');
+      void report(String(event.reason));
+    });
+    ctx.addShutdownCallback(async () => { await report('job_shutdown'); });
 
     await ctx.connect();
 
     // The face first. It replaces the session's audio output, and starting
     // it second can lose speech that was already waiting.
     await AVATARS[meta.provider](cfg, session, ctx);
+    trace.mark('face_ready', { provider: meta.provider });
     logger.info(
       {
         sessionId: meta.sessionId,

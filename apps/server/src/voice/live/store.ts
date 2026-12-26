@@ -79,21 +79,39 @@ export async function reserveLiveSession(input: {
   );
 }
 
+function metricBox(raw: string | null): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(raw ?? '{}') as Record<string, unknown>;
+    // Early calls stored browser timings flat. Keep reading them.
+    return parsed.browser || parsed.worker ? parsed : { browser: parsed };
+  } catch { return {}; }
+}
+
 export async function endLiveSession(input: {
-  sessionId: string;
-  endReason: string;
-  transcript?: unknown;
-  metrics?: unknown;
+  sessionId: string; endReason: string; transcript?: unknown; metrics?: Record<string, number>;
 }): Promise<boolean> {
-  const updated = await prisma.liveSession.updateMany({
-    where: { id: input.sessionId, endedAt: null },
-    data: {
+  return prisma.$transaction(async (tx) => {
+    const session = await tx.liveSession.findUnique({ where: { id: input.sessionId }, select: { endedAt: true, metrics: true } });
+    if (!session || session.endedAt) return false;
+    const box = metricBox(session.metrics);
+    if (input.metrics) box.browser = input.metrics;
+    await tx.liveSession.update({ where: { id: input.sessionId }, data: {
       status: input.endReason === 'error' ? 'FAILED' : 'ENDED',
-      endReason: input.endReason,
-      endedAt: new Date(),
+      endReason: input.endReason, endedAt: new Date(),
       transcript: input.transcript === undefined ? undefined : JSON.stringify(input.transcript),
-      metrics: input.metrics === undefined ? undefined : JSON.stringify(input.metrics),
-    },
+      metrics: JSON.stringify(box),
+    }});
+    return true;
   });
-  return updated.count > 0;
+}
+
+export async function saveWorkerMetrics(sessionId: string, worker: unknown, costMicros: number): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    const session = await tx.liveSession.findUnique({ where: { id: sessionId }, select: { metrics: true } });
+    if (!session) return false;
+    const box = metricBox(session.metrics);
+    box.worker = worker;
+    await tx.liveSession.update({ where: { id: sessionId }, data: { metrics: JSON.stringify(box), costMicros } });
+    return true;
+  });
 }

@@ -238,7 +238,7 @@ export interface LiveResults {
     whole: number | null; voice: number | null; face: number | null;
     idle: number | null; lipSync: number | null;
     medianFirstAudioMs: number | null; medianFirstVideoMs: number | null;
-    medianDurationMs: number | null; reservedUsd: number; regions: string[];
+    medianDurationMs: number | null; reservedUsd: number; regions: string[]; medianResponseMs: number|null; medianLlmTtftMs: number|null; medianTtsTtfbMs: number|null; medianEndOfUtteranceMs: number|null; splitTurns: number; interruptions: number; estimatedUsd: number|null;
   }>;
   sessions: Array<{
     id: string; arm: string; participant: string; status: string;
@@ -322,7 +322,7 @@ export const api = {
   experimentClipUrl: (runId: string, turnId: string) =>
     `${BASE}/api/experiments/runs/${encodeURIComponent(runId)}/turns/${encodeURIComponent(turnId)}/audio`,
   getLiveSetup: () => req<LiveSetup>('/api/experiments/live/setup'),
-  startLiveSession: (data: { armId: string; participant: string }) =>
+  startLiveSession: (data: { armId: string; participant: string; testCall?: boolean }) =>
     req<LiveSessionStart>('/api/experiments/live/sessions', {
       method: 'POST',
       body: JSON.stringify(data),

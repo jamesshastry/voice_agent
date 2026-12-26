@@ -192,11 +192,19 @@ export function LiveExperimentsPage(): JSX.Element {
               <ErrorBanner title="The call did not start" error={live.error} />
               <HStack gap={2} align="center" wrap="wrap">
                 {!inCall ? (
+                  <>
+                  <Button
+                    label="Ten-second test"
+                    variant="secondary"
+                    isDisabled={!canStart}
+                    clickAction={() => live.start('live-none', participant.trim(), true)}
+                  />
                   <Button
                     label="Start call"
                     isDisabled={!canStart}
                     clickAction={() => live.start(armId, participant.trim())}
                   />
+                  </>
                 ) : (
                   <Button label="End call" variant="secondary" clickAction={live.stop} />
                 )}
@@ -268,6 +276,7 @@ export function LiveExperimentsPage(): JSX.Element {
           <Section padding={4}>
             <VStack gap={3}>
               <Text type="large">Results so far</Text>
+              <a className="route-link" href="/api/experiments/live/export">Export one file</a>
               {results?.warning && <Text type="supporting">{results.warning}</Text>}
               {results?.winner && <Text>Leading face: {results.winner}. Check the numbers below before you believe it.</Text>}
               {!results?.arms.length && <Text type="supporting">No finished calls yet.</Text>}
@@ -282,7 +291,7 @@ export function LiveExperimentsPage(): JSX.Element {
                   <Text type="supporting">
                     First audio {ms(arm.medianFirstAudioMs)}
                     {arm.provider !== 'none' ? `, first video ${ms(arm.medianFirstVideoMs)}` : ''}, typical call {ms(arm.medianDurationMs)}.
-                    Worker region {arm.regions.join(', ')}. Reserved ${arm.reservedUsd.toFixed(2)} at worst case, not the final bill.
+                    Worker region {arm.regions.join(', ')}. Typical reply {ms(arm.medianResponseMs)} after a person stops, turn detection {ms(arm.medianEndOfUtteranceMs)}, model first words {ms(arm.medianLlmTtftMs)}, voice first sound {ms(arm.medianTtsTtfbMs)}. Split turns {arm.splitTurns}, interruptions {arm.interruptions}. Estimated ${arm.estimatedUsd?.toFixed(2) ?? 'pending'}; reserved ${arm.reservedUsd.toFixed(2)} at worst case.
                   </Text>
                 </VStack>
               ))}

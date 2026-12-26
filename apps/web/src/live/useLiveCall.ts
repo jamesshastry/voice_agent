@@ -72,7 +72,7 @@ export function useLiveCall(videoRef: RefObject<HTMLVideoElement | null>) {
   );
 
   const start = useCallback(
-    async (armId: string, participant: string) => {
+    async (armId: string, participant: string, testCall = false) => {
       if (roomRef.current) return;
       finishedRef.current = false;
       segmentsRef.current = new Map();
@@ -85,7 +85,7 @@ export function useLiveCall(videoRef: RefObject<HTMLVideoElement | null>) {
       setStatus('connecting');
 
       try {
-        const session = await api.startLiveSession({ armId, participant });
+        const session = await api.startLiveSession({ armId, participant, testCall });
         callRef.current = session;
         setCall(session);
         metricsRef.current.tokenMs = Date.now() - startedAtRef.current;

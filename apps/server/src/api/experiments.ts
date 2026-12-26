@@ -28,9 +28,17 @@ export const experimentRoutes: FastifyPluginAsync = async (app) => {
     const body = startRunSchema.parse(req.body ?? {});
     const started = await createReplayExperiment(body);
 
-    void executeReplayExperiment(started.runId, started.manifest).catch((err) => {
-      req.log.error({ err, runId: started.runId }, 'experiment replay failed');
-    });
+    // A serverless host can freeze after the response, so replay finishes
+    // inside the request there. Locally it keeps running in the background.
+    if (process.env.VERCEL) {
+      await executeReplayExperiment(started.runId, started.manifest).catch((err) => {
+        req.log.error({ err, runId: started.runId }, 'experiment replay failed');
+      });
+    } else {
+      void executeReplayExperiment(started.runId, started.manifest).catch((err) => {
+        req.log.error({ err, runId: started.runId }, 'experiment replay failed');
+      });
+    }
 
     const run = await prisma.experimentRun.findUniqueOrThrow({ where: { id: started.runId } });
     return reply.status(202).send(run);
@@ -66,6 +74,18 @@ export const experimentRoutes: FastifyPluginAsync = async (app) => {
     } catch {
       return reply.status(404).send({ error: 'audio_not_found' });
     }
+  });
+
+  app.get('/api/experiments/runs/:id/export', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const run = await prisma.experimentRun.findUnique({ where: { id }, include: { turns: true, votes: true } });
+    if (!run) return reply.status(404).send({ error: 'not_found' });
+    const { markdownReport } = await import('../voice/report.js');
+    let manifest = {};
+    try { manifest = JSON.parse(run.manifest); } catch { manifest = {}; }
+    const report = markdownReport(run.name, run.turns.map((t) => ({ scenario: t.scenario, arm: t.arm, path: t.path, metrics: JSON.parse(t.metrics), audioPath: null })), manifest as any, (manifest as any).statsSeed ?? 1);
+    const body = `${report}\n## Votes\n\n${run.votes.length} blind votes.\n\n## Manifest\n\n\`\`\`json\n${JSON.stringify(manifest, null, 2)}\n\`\`\`\n`;
+    return reply.type('text/markdown').header('content-disposition', `attachment; filename="experiment-${id}.md"`).send(body);
   });
 
   app.post('/api/experiments/runs/:id/votes', async (req, reply) => {
