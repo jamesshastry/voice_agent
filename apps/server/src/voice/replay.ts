@@ -9,6 +9,7 @@ import { RealtimeVoiceBrain } from './RealtimeVoiceBrain.js';
 import { getLlmProvider, getSttProvider, getTtsProvider } from './providers/registry.js';
 import { fixturePath, loadScenario } from './scenarios.js';
 import type { ArmConfig, ExperimentManifest, RunPaths, VoiceBrain } from './types.js';
+import { clipWithStalls, evaluateScenario } from './evaluate.js';
 import { failureProviders, type FailureProfile } from './failures.js';
 import { decodeWavToPcm16Mono24k, encodePcm16MonoWav } from './wav.js';
 
@@ -77,10 +78,13 @@ export async function runReplay(options: ReplayOptions): Promise<{ runId: string
       for (let sampleIndex = 0; sampleIndex < options.manifest.sampleSize + 1; sampleIndex += 1) {
         const collected: MetricEvent[] = [];
         const outChunks: Buffer[] = [];
+        const timedChunks: Array<{at:number;audio:Buffer}> = [];
+        let userTranscript=''; let agentTranscript=''; const tools:Array<{name:string;args:Record<string,unknown>}> = [];
         const brain = buildBrain(arm, {
           onMetric: (ev) => collected.push(ev),
-          onAudioOut: (chunk) => outChunks.push(chunk),
-          onTranscriptDelta: () => {},
+          onAudioOut: (chunk) => { outChunks.push(chunk); timedChunks.push({at:Date.now(),audio:chunk}); },
+          onTranscriptDelta: (role, text) => { if (role==='user') userTranscript += text; else agentTranscript += text; },
+          onToolCalled: (name, args) => tools.push({name,args:(args??{}) as Record<string,unknown>}),
         });
         // One clock for every arm: real-time frames, one second of silence,
         // and speech end anchored where the recording's speech ends.
@@ -94,7 +98,16 @@ export async function runReplay(options: ReplayOptions): Promise<{ runId: string
             await new Promise((r) => setTimeout(r, 20));
           }
           if (arm.architecture === 'cascaded') await Promise.resolve(brain.commitAudio?.());
-          await waitForOutputSettle(outChunks);
+          if (turn.bargeIn) {
+            const deadline=Date.now()+10000;
+            while (!outChunks.length && Date.now()<deadline) await new Promise(r=>setTimeout(r,50));
+            await new Promise(r=>setTimeout(r,turn.bargeIn!.offsetMs));
+            collected.push({name:'user_barge_in_start',at:Date.now()});
+            brain.pushAudio(audio);
+            const before=timedChunks.length;
+            await new Promise(r=>setTimeout(r,2000));
+            collected.push({name:'agent_audio_stopped',at:timedChunks.at(-1)?.at ?? Date.now(),data:{chunksAfter:timedChunks.length-before}});
+          } else await waitForOutputSettle(outChunks);
         } catch (err) {
           collected.push({ name: 'error', at: Date.now(), data: { message: String(err).slice(0, 300) } });
         } finally {
@@ -107,13 +120,13 @@ export async function runReplay(options: ReplayOptions): Promise<{ runId: string
           { name: 'user_speech_end' as const, at: speechEndAt, data: { anchor: 'fixture-speech-end' } },
           ...collected.filter((e) => e.name !== 'user_speech_end'),
         ];
-        const metrics = deriveTurnMetrics(events);
+        const metrics = { ...deriveTurnMetrics(events), evaluation: evaluateScenario(turn.checks, {userTranscript,agentTranscript,tools,bargeInLatencyMs:deriveTurnMetrics(events).bargeInLatencyMs}), userTranscript, agentTranscript } as any;
         const agentAudioPath = path.join(
           paths.rootDir,
           `${scenario.name}_${arm.id}_turn_${turnIndex}_sample_${sampleIndex}.wav`,
         );
         if (outChunks.length > 0) {
-          await writeFile(agentAudioPath, encodePcm16MonoWav(Buffer.concat(outChunks)));
+          await writeFile(agentAudioPath, encodePcm16MonoWav(clipWithStalls(timedChunks)));
         }
 
         const row = {
@@ -158,6 +171,7 @@ function buildBrain(
     onMetric(ev: MetricEvent): void;
     onAudioOut(chunk: Buffer): void;
     onTranscriptDelta(role: 'user' | 'agent', text: string): void;
+    onToolCalled?(name:string,args:unknown): void;
   },
 ): VoiceBrain {
   const baseAgent = buildOrchestrator({ userName: 'Experiment User', availableTaskKinds: listPlaybookKinds() });

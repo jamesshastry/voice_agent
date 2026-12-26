@@ -10,14 +10,21 @@
   "agentPersona": {
     "playbook": "doctor_appointment"
   },
-  "qualityRubric": ["tool-call correctness", "credential handling", "appointment slot captured"],
+  "qualityRubric": [
+    "tool-call correctness",
+    "credential handling",
+    "appointment slot captured"
+  ],
   "turnCount": 4,
   "endCondition": "Appointment booked or clear failure reason captured",
   "primaryAxis": "tool_call_correctness",
   "turns": [
     {
       "file": "turn_01_user.wav",
-      "transcript": "Thank you for calling. Press 2 for appointments."
+      "transcript": "Thank you for calling. Press 2 for appointments.",
+      "checks": {
+        "forbidSuccessClaim": true
+      }
     }
   ]
 }

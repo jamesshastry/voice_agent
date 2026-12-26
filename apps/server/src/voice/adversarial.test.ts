@@ -115,3 +115,13 @@ test('tool and policy checks catch unsafe claims', () => {
   assert.equal(redactPii('mail a@b.com or +1 415 555 0123').includes('a@b.com'),false);
   assert.ok(policyChecks({transcript:'hello',recording:false,disclosure:"I'm an AI"}).every(c=>c.pass));
 });
+
+import { clipWithStalls, evaluateScenario } from './evaluate.js';
+test('clips keep the silence a person heard', () => {
+  const clip = clipWithStalls([{at:0,audio:Buffer.alloc(4800)},{at:2100,audio:Buffer.alloc(4800)}]);
+  assert.ok(clip.length > 48000);
+});
+test('language, tool, and interruption checks can fail', () => {
+  const r=evaluateScenario({transcriptIncludes:['cita'],expectedTool:{name:'book',required:['when']},bargeIn:true},{userTranscript:'Friday',agentTranscript:'Booked',tools:[]});
+  assert.equal(r.pass,false); assert.ok(r.failures.length>=3);
+});

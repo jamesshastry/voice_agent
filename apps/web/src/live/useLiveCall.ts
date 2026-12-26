@@ -109,11 +109,17 @@ export function useLiveCall(videoRef: RefObject<HTMLVideoElement | null>) {
           if (stale() || roomRef.current !== room) return;
           if (agentTimerRef.current) clearTimeout(agentTimerRef.current);
           if (track.kind === Track.Kind.Video) {
-            metricsRef.current.firstVideoMs ??= Date.now() - startedAtRef.current;
-            if (videoRef.current) track.attach(videoRef.current);
+            metricsRef.current.videoTrackMs ??= Date.now() - startedAtRef.current;
+            if (videoRef.current) {
+              track.attach(videoRef.current);
+              const video = videoRef.current as HTMLVideoElement & { requestVideoFrameCallback?: (cb:()=>void)=>void };
+              if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(()=>{ metricsRef.current.firstVideoMs ??= Date.now()-startedAtRef.current; });
+              else video.addEventListener('playing',()=>{ metricsRef.current.firstVideoMs ??= Date.now()-startedAtRef.current; },{once:true});
+            }
           } else if (track.kind === Track.Kind.Audio) {
-            metricsRef.current.firstAudioMs ??= Date.now() - startedAtRef.current;
+            metricsRef.current.audioTrackMs ??= Date.now() - startedAtRef.current;
             const el = track.attach();
+            el.addEventListener('playing',()=>{ metricsRef.current.firstAudioMs ??= Date.now()-startedAtRef.current; },{once:true});
             el.style.display = 'none';
             document.body.appendChild(el);
             audioElsRef.current.push(el);

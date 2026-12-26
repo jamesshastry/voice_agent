@@ -10,14 +10,24 @@
   "agentPersona": {
     "systemPrompt": "You are a concise scheduling assistant. Answer directly."
   },
-  "qualityRubric": ["latency", "directness", "accuracy"],
+  "qualityRubric": [
+    "latency",
+    "directness",
+    "accuracy"
+  ],
   "turnCount": 3,
   "endCondition": "Questions answered",
   "primaryAxis": "e2e_latency",
   "turns": [
     {
       "file": "turn_01_user.wav",
-      "transcript": "What times are open tomorrow afternoon?"
+      "transcript": "What times are open tomorrow afternoon?",
+      "checks": {
+        "bargeIn": true
+      },
+      "bargeIn": {
+        "offsetMs": 400
+      }
     }
   ]
 }

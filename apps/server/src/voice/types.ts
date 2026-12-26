@@ -60,6 +60,7 @@ export interface ScenarioTurn {
   transcript?: string;
   withinTurnPauses?: Array<{ startMs: number; endMs: number }>;
   bargeIn?: { offsetMs: number };
+  checks?: import('./evaluate.js').ScenarioChecks;
 }
 
 export interface ExperimentManifest {
