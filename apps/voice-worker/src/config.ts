@@ -2,8 +2,8 @@
 // offline tests can cover them. The shape follows chaijai's voice worker.
 
 export const DEFAULT_AGENT_NAME = 'voice-agent-sandbox';
-export const DEFAULT_MAX_SESSION_SECONDS = 180;
-const MAX_SESSION_CEILING = 600;
+export const DEFAULT_MAX_SESSION_SECONDS = 900;
+const MAX_SESSION_CEILING = 900;
 
 /** The disclosure always comes first. No arm skips it for a cleaner test. */
 export function opener(provider: string): string {

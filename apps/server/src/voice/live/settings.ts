@@ -14,6 +14,7 @@ export interface LiveArm {
   needs: string[];
   /** Worst-case cost for one minute, for budget checks before a call. */
   costPerMinuteUsd: number;
+  sessionSeconds: number;
   /** Where a person gets a key. Shown on the setup screen. */
   keyUrl: string | null;
   note: string;
@@ -30,6 +31,7 @@ export const LIVE_ARMS: readonly LiveArm[] = [
     built: true,
     needs: [],
     costPerMinuteUsd: 0.08,
+    sessionSeconds: 900,
     keyUrl: null,
     note: 'No face. This tells you what a face costs in delay.',
   },
@@ -40,6 +42,7 @@ export const LIVE_ARMS: readonly LiveArm[] = [
     built: true,
     needs: ['ANAM_API_KEY', 'ANAM_AVATAR_ID'],
     costPerMinuteUsd: 0.35,
+    sessionSeconds: 300,
     keyUrl: 'https://lab.anam.ai/api-keys',
     note: 'The face chaijai runs in production.',
   },
@@ -50,6 +53,7 @@ export const LIVE_ARMS: readonly LiveArm[] = [
     built: false,
     needs: ['LEMONSLICE_API_KEY'],
     costPerMinuteUsd: 0.3,
+    sessionSeconds: 300,
     keyUrl: 'https://lemonslice.com',
     note: 'Next after Anam. Long calls for little money.',
   },
@@ -60,6 +64,7 @@ export const LIVE_ARMS: readonly LiveArm[] = [
     built: false,
     needs: ['BEY_API_KEY'],
     costPerMinuteUsd: 0.3,
+    sessionSeconds: 300,
     keyUrl: 'https://bey.dev',
     note: 'Planned after LemonSlice.',
   },
@@ -70,6 +75,7 @@ export const LIVE_ARMS: readonly LiveArm[] = [
     built: false,
     needs: ['TAVUS_API_KEY'],
     costPerMinuteUsd: 0.45,
+    sessionSeconds: 300,
     keyUrl: 'https://platform.tavus.io',
     note: 'A pricey quality check. Its managed path would not share our brain.',
   },
@@ -134,7 +140,7 @@ export function liveSettings(env: Env): LiveSettings {
     workerRegion: text(env, 'LIVE_AVATAR_WORKER_REGION') ?? 'local',
     llmSecret: text(env, 'LIVE_LLM_SECRET') ?? text(env, 'VOICE_LLM_SECRET'),
     present,
-    sessionSeconds: Math.floor(bounded(env, 'LIVE_AVATAR_SESSION_SECONDS', 180, 30, 600)),
+    sessionSeconds: Math.floor(bounded(env, 'LIVE_AVATAR_SESSION_SECONDS', 900, 30, 1800)),
     dailyCalls: Math.floor(bounded(env, 'LIVE_AVATAR_DAILY_CALLS', 20, 1, 500)),
     dailyCallsPerPerson: Math.floor(bounded(env, 'LIVE_AVATAR_DAILY_CALLS_PER_PERSON', 10, 1, 100)),
     monthlyBudgetUsd: bounded(env, 'LIVE_AVATAR_MONTHLY_BUDGET_USD', 20, 0, 10_000),
@@ -159,7 +165,7 @@ export function armStatuses(settings: LiveSettings): ArmStatus[] {
       arm,
       state,
       missing,
-      maxCallUsd: Number(((settings.sessionSeconds / 60) * arm.costPerMinuteUsd).toFixed(2)),
+      maxCallUsd: Number(((Math.min(settings.sessionSeconds, arm.sessionSeconds) / 60) * arm.costPerMinuteUsd).toFixed(2)),
     };
   });
 }

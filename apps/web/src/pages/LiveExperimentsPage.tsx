@@ -138,8 +138,7 @@ export function LiveExperimentsPage(): JSX.Element {
                 </HStack>
               ))}
               <Text type="supporting">
-                Worker {setup.agentName}, region {setup.workerRegion}. Calls last at most{' '}
-                {setup.limits.sessionSeconds} seconds. The limits are {setup.limits.dailyCallsPerPerson} a
+                Worker {setup.agentName}, region {setup.workerRegion}. Video lasts five minutes and audio fifteen, with idle calls ending after a minute. The limits are {setup.limits.dailyCallsPerPerson} a
                 day for one person, {setup.limits.dailyCalls} a day in all, and $
                 {setup.limits.monthlyBudgetUsd} a month for one provider.
               </Text>
@@ -188,7 +187,7 @@ export function LiveExperimentsPage(): JSX.Element {
               />
               {selected && (
                 <Text type="supporting">
-                  This call can last {setup.limits.sessionSeconds} seconds and cost at most about $
+                  This call can last {selected.sessionSeconds} seconds, and it ends after a minute of silence and cost at most about $
                   {selected.maxCallUsd.toFixed(2)}. Nothing gets recorded. The transcript and timings stay.
                 </Text>
               )}

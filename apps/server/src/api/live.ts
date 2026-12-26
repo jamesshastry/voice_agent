@@ -122,6 +122,7 @@ export const liveRoutes: FastifyPluginAsync = async (app) => {
         state,
         missing,
         maxCallUsd,
+        sessionSeconds: Math.min(settings.sessionSeconds, arm.sessionSeconds),
       })),
     };
   });
@@ -129,14 +130,14 @@ export const liveRoutes: FastifyPluginAsync = async (app) => {
   app.post('/api/experiments/live/sessions', async (req, reply) => {
     const body = sessionSchema.parse(req.body ?? {});
     const base = liveSettings(process.env);
-    const settings = body.testCall ? { ...base, sessionSeconds: 10 } : base;
-    const missing = liveMissing(settings);
+    const missing = liveMissing(base);
     if (missing.length) {
       return reply.status(503).send({
         error: `Live calls need ${missing.join(', ')}. Add the values and restart the server.`,
       });
     }
     const arm = findArm(body.armId);
+    const settings = { ...base, sessionSeconds: body.testCall ? 10 : Math.min(base.sessionSeconds, arm?.sessionSeconds ?? base.sessionSeconds) };
     const status = armStatuses(settings).find((candidate) => candidate.arm.id === body.armId);
     if (!arm || !status) return reply.status(404).send({ error: 'That live arm does not exist.' });
     if (status.state === 'not-built') {

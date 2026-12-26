@@ -215,7 +215,7 @@ export interface LiveSetup {
     keyUrl: string | null;
     state: 'ready' | 'missing-keys' | 'not-built';
     missing: string[];
-    maxCallUsd: number;
+    maxCallUsd: number; sessionSeconds: number;
   }>;
 }
 

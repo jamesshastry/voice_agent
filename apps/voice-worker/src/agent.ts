@@ -110,10 +110,15 @@ export default defineAgent({
     session.on(voice.AgentSessionEventTypes.Error, (event) =>
       logger.warn({ error: String(event.error), sessionId: meta.sessionId }, 'live session error'),
     );
-    session.on(voice.AgentSessionEventTypes.UserStateChanged, (e) =>
-      trace.mark('user_state', { state: e.newState }, e.speechTimestamp ?? e.createdAt));
-    session.on(voice.AgentSessionEventTypes.AgentStateChanged, (e) =>
-      trace.mark('agent_state', { state: e.newState }, e.createdAt));
+    let lastSpeechAt = Date.now();
+    session.on(voice.AgentSessionEventTypes.UserStateChanged, (e) => {
+      if (e.newState === 'speaking') lastSpeechAt = Date.now();
+      trace.mark('user_state', { state: e.newState }, e.speechTimestamp ?? e.createdAt);
+    });
+    session.on(voice.AgentSessionEventTypes.AgentStateChanged, (e) => {
+      if (e.newState === 'speaking') lastSpeechAt = Date.now();
+      trace.mark('agent_state', { state: e.newState }, e.createdAt);
+    });
     session.on(voice.AgentSessionEventTypes.UserInputTranscribed, (e) => {
       if (e.isFinal) trace.mark('user_final', { characters: e.transcript.length }, e.createdAt);
     });
@@ -208,7 +213,25 @@ export default defineAgent({
         );
       }, capSeconds * 1000),
     );
+    // Idle calls still bill face and room minutes. Warn once, then hang up.
+    let warned = false;
+    const idle = setInterval(() => {
+      const quietMs = Date.now() - lastSpeechAt;
+      if (quietMs > 45_000 && !warned) {
+        warned = true;
+        try { session.say("I haven't heard anything for a while, so I'll end the call soon.", { allowInterruptions: true }); } catch {}
+        lastSpeechAt = Date.now() - 45_000; // goodbye still gets its 15 seconds
+      } else if (quietMs > 60_000) {
+        clearInterval(idle);
+        trace.mark('idle_timeout');
+        session.shutdown({ reason: 'idle_timeout' });
+        ctx.deleteRoom().catch(() => undefined);
+        ctx.shutdown('idle timeout');
+      }
+      if (quietMs < 45_000) warned = false;
+    }, 1000);
     ctx.addShutdownCallback(async () => {
+      clearInterval(idle);
       for (const timer of timers) clearTimeout(timer);
     });
   },
