@@ -1,0 +1,6 @@
+dist
+**/dist
+runs
+.env
+.env.local
+env
