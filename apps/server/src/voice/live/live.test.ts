@@ -24,7 +24,7 @@ test('missing keys skip an arm with a plain reason', () => {
   assert.equal(withoutAnam.find((s) => s.arm.id === 'live-anam')?.state, 'missing-keys');
   assert.equal(withoutAnam.find((s) => s.arm.id === 'live-none')?.state, 'ready');
   assert.equal(armStatuses(settings).find((s) => s.arm.id === 'live-anam')?.state, 'ready');
-  assert.equal(armStatuses(settings).find((s) => s.arm.id === 'live-lemonslice')?.state, 'not-built');
+  assert.equal(armStatuses(settings).find((s) => s.arm.id === 'live-lemonslice')?.state, 'missing-keys');
 });
 
 test('a placeholder key counts as missing', () => {

@@ -15,7 +15,7 @@ export function opener(provider: string): string {
 export const GOODBYE =
   "We've reached the time limit for this call. Thanks for talking with me. Please add your rating while it's still fresh.";
 
-export type Provider = 'anam' | 'none';
+export type Provider = 'anam' | 'lemonslice' | 'none';
 
 export interface WorkerConfig {
   apiUrl: string;
@@ -31,6 +31,9 @@ export interface WorkerConfig {
   anamAvatarId: string | null;
   anamAvatarModel: string | undefined;
   anamName: string;
+  lemonsliceAvatarId: string | null;
+  lemonsliceImageUrl: string | null;
+  lemonsliceModel: string | undefined;
   missing: string[];
 }
 
@@ -77,6 +80,9 @@ export function workerConfig(env: Record<string, string | undefined>): WorkerCon
     anamAvatarId: text(env, 'ANAM_API_KEY') ? text(env, 'ANAM_AVATAR_ID') : null,
     anamAvatarModel: text(env, 'ANAM_AVATAR_MODEL') ?? undefined,
     anamName: text(env, 'ANAM_AVATAR_NAME') ?? 'Avatar',
+    lemonsliceAvatarId: text(env, 'LEMONSLICE_API_KEY') ? text(env, 'LEMONSLICE_AVATAR_ID') : null,
+    lemonsliceImageUrl: text(env, 'LEMONSLICE_API_KEY') && !text(env, 'LEMONSLICE_AVATAR_ID') ? text(env, 'LEMONSLICE_IMAGE_URL') : null,
+    lemonsliceModel: text(env, 'LEMONSLICE_MODEL') ?? undefined,
     missing,
   };
 }
@@ -102,7 +108,7 @@ export function parseJobMetadata(raw: string | undefined, fallbackSessionId = 'l
   } catch {
     // Defaults below.
   }
-  const provider: Provider = data.provider === 'anam' ? 'anam' : 'none';
+  const provider: Provider = data.provider === 'anam' || data.provider === 'lemonslice' ? data.provider : 'none';
   return {
     sessionId:
       typeof data.sessionId === 'string' && ID_RE.test(data.sessionId)

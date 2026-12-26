@@ -37,3 +37,9 @@ test('speech pauses between sentences and drops web addresses', () => {
   assert.match(said, /2\.5 dollars/);
   assert.doesNotMatch(speakText('One. Two', [], false), /break/);
 });
+
+test('LemonSlice needs one face source and keeps its provider', () => {
+  assert.equal(parseJobMetadata(JSON.stringify({provider:'lemonslice',arm:'live-lemonslice'})).provider,'lemonslice');
+  const byId=workerConfig({LEMONSLICE_API_KEY:'k',LEMONSLICE_AVATAR_ID:'a',LEMONSLICE_IMAGE_URL:'https://x/y.jpg'});
+  assert.equal(byId.lemonsliceAvatarId,'a'); assert.equal(byId.lemonsliceImageUrl,null);
+});

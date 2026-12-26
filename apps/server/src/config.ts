@@ -43,6 +43,8 @@ const schema = z.object({
   ANAM_API_KEY: z.string().optional(),
   ANAM_AVATAR_ID: z.string().optional(),
   LEMONSLICE_API_KEY: z.string().optional(),
+  LEMONSLICE_AVATAR_ID: z.string().optional(),
+  LEMONSLICE_IMAGE_URL: z.string().optional(),
   BEY_API_KEY: z.string().optional(),
   TAVUS_API_KEY: z.string().optional(),
   LIVE_AVATAR_SESSION_SECONDS: z.string().optional(),

@@ -50,12 +50,12 @@ export const LIVE_ARMS: readonly LiveArm[] = [
     id: 'live-lemonslice',
     provider: 'lemonslice',
     label: 'LemonSlice',
-    built: false,
-    needs: ['LEMONSLICE_API_KEY'],
+    built: true,
+    needs: ['LEMONSLICE_API_KEY', 'LEMONSLICE_AVATAR'],
     costPerMinuteUsd: 0.3,
     sessionSeconds: 300,
     keyUrl: 'https://lemonslice.com',
-    note: 'Next after Anam. Long calls for little money.',
+    note: 'One image becomes the face, with the same brain and voice.',
   },
   {
     id: 'live-bey',
@@ -118,7 +118,7 @@ function bounded(env: Env, name: string, fallback: number, min: number, max: num
 
 const TRACKED = [
   'LIVEKIT_URL', 'LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET', 'OPENAI_API_KEY',
-  'ANAM_API_KEY', 'ANAM_AVATAR_ID', 'LEMONSLICE_API_KEY', 'BEY_API_KEY', 'TAVUS_API_KEY',
+  'ANAM_API_KEY', 'ANAM_AVATAR_ID', 'LEMONSLICE_API_KEY', 'LEMONSLICE_AVATAR_ID', 'LEMONSLICE_IMAGE_URL', 'BEY_API_KEY', 'TAVUS_API_KEY',
   'DEEPGRAM_API_KEY',
 ] as const;
 
@@ -128,6 +128,7 @@ export function liveSettings(env: Env): LiveSettings {
   if ((text(env, 'ELEVENLABS_API_KEY') || text(env, 'ELEVEN_API_KEY')) && text(env, 'ELEVENLABS_VOICE_ID')) {
     present.add('ELEVENLABS_VOICE');
   }
+  if (text(env, 'LEMONSLICE_AVATAR_ID') || text(env, 'LEMONSLICE_IMAGE_URL')) present.add('LEMONSLICE_AVATAR');
   if (text(env, 'LIVE_LLM_SECRET') || text(env, 'VOICE_LLM_SECRET')) present.add('LIVE_LLM_SECRET');
 
   return {

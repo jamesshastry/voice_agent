@@ -69,6 +69,7 @@ export async function createLiveRoomToken(input: {
     emptyTimeout: 30,
     departureTimeout: 10,
     maxParticipants: LIVE_ROOM_MAX_PARTICIPANTS,
+    syncStreams: true,
     agents: [
       new RoomAgentDispatch({
         agentName: settings.agentName,

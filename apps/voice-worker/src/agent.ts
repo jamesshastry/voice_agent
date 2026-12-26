@@ -15,6 +15,7 @@ import {
   type JobContext,
 } from '@livekit/agents';
 import * as anam from '@livekit/agents-plugin-anam';
+import * as lemonslice from '@livekit/agents-plugin-lemonslice';
 import * as deepgram from '@livekit/agents-plugin-deepgram';
 import * as elevenlabs from '@livekit/agents-plugin-elevenlabs';
 import * as openai from '@livekit/agents-plugin-openai';
@@ -40,6 +41,21 @@ const AVATARS = {
     if (!cfg.anamAvatarId) throw new Error('Anam needs ANAM_API_KEY and ANAM_AVATAR_ID on the worker.');
     const avatar = new anam.AvatarSession({
       personaConfig: { name: cfg.anamName, avatarId: cfg.anamAvatarId, avatarModel: cfg.anamAvatarModel },
+    });
+    await avatar.start(session, ctx.room);
+  },
+  lemonslice: async (cfg: WorkerConfig, session: voice.AgentSession, ctx: JobContext) => {
+    if (!cfg.lemonsliceAvatarId && !cfg.lemonsliceImageUrl) {
+      throw new Error('LemonSlice needs LEMONSLICE_API_KEY plus LEMONSLICE_AVATAR_ID or LEMONSLICE_IMAGE_URL on the worker.');
+    }
+    const avatar = new lemonslice.AvatarSession({
+      ...(cfg.lemonsliceAvatarId ? { agentId: cfg.lemonsliceAvatarId } : { agentImageUrl: cfg.lemonsliceImageUrl as string }),
+      agentPrompt: 'a warm person talking',
+      agentIdlePrompt: 'a calm person listening',
+      idleTimeout: 60,
+      audioSampleRate: 24000,
+      model: cfg.lemonsliceModel,
+      extraPayload: { simulcast: true, aspectRatio: '2x3' },
     });
     await avatar.start(session, ctx.room);
   },
@@ -163,6 +179,17 @@ export default defineAgent({
     ctx.addShutdownCallback(async () => { await report('job_shutdown'); });
 
     await ctx.connect();
+    ctx.room.on('dataReceived', (payload: Uint8Array, _participant: unknown, _kind: unknown, topic?: string) => {
+      if (topic !== 'lemonslice') return;
+      try {
+        const data = JSON.parse(new TextDecoder().decode(payload)) as Record<string, any>;
+        trace.mark(`lemonslice_${String(data.type ?? 'event')}`, {
+          ...(typeof data.time_to_first_push === 'number' ? { timeToFirstPushMs: data.time_to_first_push * 1000 } : {}),
+          ...(typeof data.tts_audio_delay === 'boolean' ? { ttsAudioDelay: data.tts_audio_delay } : {}),
+          ...(typeof data.fatal === 'boolean' ? { fatal: data.fatal } : {}),
+        });
+      } catch { logger.warn('LemonSlice sent an unreadable event'); }
+    });
 
     // The face first. It replaces the session's audio output, and starting
     // it second can lose speech that was already waiting.
