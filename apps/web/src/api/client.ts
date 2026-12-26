@@ -347,6 +347,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(data),
     }),
+  liveText: (data:{participant:string;messages:Array<{role:string;content:string}>}) => req<{text:string}>('/api/experiments/live/text',{method:'POST',body:JSON.stringify(data)}),
   getLiveResults: () => req<LiveResults>('/api/experiments/live/results'),
   liveExportUrl: `${BASE}/api/experiments/live/export`,
   voteOnExperimentClip: (

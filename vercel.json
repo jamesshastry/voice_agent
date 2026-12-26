@@ -4,7 +4,7 @@
     "server": {
       "root": "apps/server",
       "framework": "fastify",
-      "buildCommand": "npm run build"
+      "buildCommand": "npx prisma migrate deploy && npm run build"
     },
     "web": {
       "root": "apps/web",

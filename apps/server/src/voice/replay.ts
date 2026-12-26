@@ -55,6 +55,7 @@ export async function runReplay(options: ReplayOptions): Promise<{ runId: string
       });
   const paths = await createRunPaths(options.runsRoot, run.id);
   await prisma.experimentTurnMetric.deleteMany({ where: { runId: run.id } });
+  await writeFile(paths.jsonlPath, '');
 
   for (const cell of options.manifest.matrix) {
     const arm = options.manifest.arms.find((candidate) => candidate.id === cell.arm);
@@ -80,18 +81,31 @@ export async function runReplay(options: ReplayOptions): Promise<{ runId: string
           onAudioOut: (chunk) => outChunks.push(chunk),
           onTranscriptDelta: () => {},
         });
-        await brain.connect();
+        // One clock for every arm: real-time frames, one second of silence,
+        // and speech end anchored where the recording's speech ends.
+        const startedAt = Date.now();
+        const speechEndAt = startedAt + Math.round((audio.length / 2 / 24000) * 1000);
         try {
-          brain.pushAudio(audio);
-          await Promise.resolve(brain.commitAudio?.());
+          await brain.connect();
+          const padded = Buffer.concat([audio, Buffer.alloc(24000 * 2)]);
+          for (let offset = 0; offset < padded.length; offset += 960) {
+            brain.pushAudio(padded.subarray(offset, offset + 960));
+            await new Promise((r) => setTimeout(r, 20));
+          }
+          if (arm.architecture === 'cascaded') await Promise.resolve(brain.commitAudio?.());
           await waitForOutputSettle(outChunks);
+        } catch (err) {
+          collected.push({ name: 'error', at: Date.now(), data: { message: String(err).slice(0, 300) } });
         } finally {
           brain.close();
         }
 
         if (sampleIndex === 0) continue;
 
-        const events = collected;
+        const events = [
+          { name: 'user_speech_end' as const, at: speechEndAt, data: { anchor: 'fixture-speech-end' } },
+          ...collected.filter((e) => e.name !== 'user_speech_end'),
+        ];
         const metrics = deriveTurnMetrics(events);
         const agentAudioPath = path.join(
           paths.rootDir,

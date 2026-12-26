@@ -26,6 +26,7 @@ export function useLiveCall(videoRef: RefObject<HTMLVideoElement | null>) {
   const [error, setError] = useState<string | null>(null);
   const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
   const [transcript, setTranscript] = useState<LiveTurn[]>([]);
+  const [muted, setMuted] = useState(false);
   const [call, setCall] = useState<LiveSessionStart | null>(null);
 
   const roomRef = useRef<Room | null>(null);
@@ -183,5 +184,9 @@ export function useLiveCall(videoRef: RefObject<HTMLVideoElement | null>) {
     [cleanup, finish],
   );
 
-  return { status, error, remainingSeconds, transcript, call, start, stop: () => finish('person-left') };
+  const toggleMute = async () => {
+    const room = roomRef.current; if (!room) return;
+    const next = !muted; await room.localParticipant.setMicrophoneEnabled(!next); setMuted(next);
+  };
+  return { status, error, remainingSeconds, transcript, call, start, muted, toggleMute, stop: () => finish('person-left') };
 }

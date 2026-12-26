@@ -297,6 +297,24 @@ export const liveRoutes: FastifyPluginAsync = async (app) => {
 
   // The shared brain, in the shape the LiveKit worker expects. The worker is
   // the only caller, and a secret guards it.
+  // Text works without a microphone. It uses the same brain and caps, and
+  // it stays out of voice results because typing isn't a voice test.
+  app.post('/api/experiments/live/text', async (req, reply) => {
+    const body = z.object({ participant: z.string().trim().min(1).max(60), messages: z.unknown() }).parse(req.body ?? {});
+    const settings = liveSettings(process.env);
+    if (!settings.present.has('OPENAI_API_KEY')) return reply.status(503).send({ error: 'Text needs OPENAI_API_KEY.' });
+    const turns = toTurns(body.messages);
+    if (!turns) return reply.status(400).send({ error: 'Write a message first.' });
+    if (turns.filter((t)=>t.role==='user').length > 20) return reply.status(429).send({ error: 'This text conversation has reached its limit.' });
+    const upstream = await fetch('https://api.openai.com/v1/chat/completions', {
+      method:'POST', headers:{'Content-Type':'application/json',Authorization:`Bearer ${config.OPENAI_API_KEY}`},
+      body: JSON.stringify(brainRequest(config.OPENAI_TEXT_MODEL, turns, false)), signal: AbortSignal.timeout(30_000),
+    });
+    if (!upstream.ok) return reply.status(502).send({ error: 'The model did not answer.' });
+    const data = await upstream.json() as any;
+    return { text: data.choices?.[0]?.message?.content ?? '' };
+  });
+
   app.post('/api/experiments/live/llm', async (req, reply) => {
     const settings = liveSettings(process.env);
     if (!settings.llmSecret) return reply.status(404).send({ error: 'Not found' });
@@ -332,12 +350,14 @@ export const liveRoutes: FastifyPluginAsync = async (app) => {
       'Cache-Control': 'no-store',
     });
     const reader = upstream.body.getReader();
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      reply.raw.write(value);
-    }
-    reply.raw.end();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        reply.raw.write(value);
+      }
+    } catch { reply.raw.destroy(); }
+    finally { if (!reply.raw.destroyed) reply.raw.end(); }
     return reply;
   });
 };

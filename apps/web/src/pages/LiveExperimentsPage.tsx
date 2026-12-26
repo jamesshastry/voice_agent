@@ -60,6 +60,9 @@ export function LiveExperimentsPage(): JSX.Element {
   const [ratingError, setRatingError] = useState<string | null>(null);
   const [scores, setScores] = useState({ whole: 3, voice: 3, face: 3, idle: 3, lipSync: 3 });
   const [notes, setNotes] = useState('');
+  const [typed, setTyped] = useState('');
+  const [textTurns, setTextTurns] = useState<Array<{role:string;content:string}>>([]);
+  const [textError, setTextError] = useState<string|null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const live = useLiveCall(videoRef);
 
@@ -206,7 +209,7 @@ export function LiveExperimentsPage(): JSX.Element {
                   />
                   </>
                 ) : (
-                  <Button label="End call" variant="secondary" clickAction={live.stop} />
+                  <><Button label={live.muted ? "Unmute" : "Mute"} variant="secondary" clickAction={live.toggleMute} /><Button label="End call" variant="secondary" clickAction={live.stop} /></>
                 )}
                 <Badge variant={inCall ? 'success' : 'neutral'} label={live.status} />
                 {live.remainingSeconds !== null && <Text>{live.remainingSeconds} seconds left</Text>}
@@ -273,6 +276,20 @@ export function LiveExperimentsPage(): JSX.Element {
             </VStack>
           </Section>
 
+          <Section padding={4}>
+            <VStack gap={3}>
+              <Text type="large">No microphone? Type instead</Text>
+              <Text type="supporting">Text uses the same brain. It doesn't enter voice results, because typing isn't a voice test.</Text>
+              <ErrorBanner title="Text did not work" error={textError} />
+              {textTurns.map((t,i)=><Text key={i}>{t.role==='user'?'You':'Agent'}: {t.content}</Text>)}
+              <TextInput label="Your message" value={typed} onChange={setTyped} placeholder="What is this experiment for?" isOptional />
+              <HStack gap={2}><Button label="Send text" isDisabled={!participant.trim() || !typed.trim()} clickAction={async()=>{
+                const messages=[...textTurns,{role:'user',content:typed.trim()}]; setTyped('');
+                try { const r=await api.liveText({participant:participant.trim(),messages}); setTextTurns([...messages,{role:'assistant',content:r.text}]); setTextError(null); }
+                catch(e){ setTextError(String(e)); }
+              }} /></HStack>
+            </VStack>
+          </Section>
           <Section padding={4}>
             <VStack gap={3}>
               <Text type="large">Results so far</Text>
