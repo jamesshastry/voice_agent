@@ -36,10 +36,14 @@ export function useLiveCall(videoRef: RefObject<HTMLVideoElement | null>) {
   const startedAtRef = useRef(0);
   const finishedRef = useRef(false);
   const callRef = useRef<LiveSessionStart | null>(null);
+  const attemptRef = useRef(0);
+  const agentTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const cleanup = useCallback(() => {
     if (timerRef.current) clearInterval(timerRef.current);
+    if (agentTimerRef.current) clearTimeout(agentTimerRef.current);
     timerRef.current = null;
+    agentTimerRef.current = null;
     for (const el of audioElsRef.current) el.remove();
     audioElsRef.current = [];
     const room = roomRef.current;
@@ -51,6 +55,7 @@ export function useLiveCall(videoRef: RefObject<HTMLVideoElement | null>) {
     (reason: 'person-left' | 'limit' | 'error') => {
       if (finishedRef.current) return;
       finishedRef.current = true;
+      attemptRef.current += 1;
       const current = callRef.current;
       if (current) {
         void api
@@ -74,6 +79,8 @@ export function useLiveCall(videoRef: RefObject<HTMLVideoElement | null>) {
   const start = useCallback(
     async (armId: string, participant: string, testCall = false) => {
       if (roomRef.current) return;
+      const attempt = ++attemptRef.current;
+      const stale = () => attempt !== attemptRef.current;
       finishedRef.current = false;
       segmentsRef.current = new Map();
       metricsRef.current = {};
@@ -86,16 +93,20 @@ export function useLiveCall(videoRef: RefObject<HTMLVideoElement | null>) {
 
       try {
         const session = await api.startLiveSession({ armId, participant, testCall });
+        if (stale()) { void api.endLiveSession(session.sessionId,{endReason:'person-left'}).catch(()=>undefined); return; }
         callRef.current = session;
         setCall(session);
         metricsRef.current.tokenMs = Date.now() - startedAtRef.current;
 
         const { Room, RoomEvent, Track } = await import('livekit-client');
+        if (stale()) return;
         const room = new Room({ adaptiveStream: true });
         roomRef.current = room;
         let micTrackSid: string | undefined;
 
         room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack) => {
+          if (stale() || roomRef.current !== room) return;
+          if (agentTimerRef.current) clearTimeout(agentTimerRef.current);
           if (track.kind === Track.Kind.Video) {
             metricsRef.current.firstVideoMs ??= Date.now() - startedAtRef.current;
             if (videoRef.current) track.attach(videoRef.current);
@@ -109,6 +120,7 @@ export function useLiveCall(videoRef: RefObject<HTMLVideoElement | null>) {
           setStatus((current) => (current === 'connecting' ? 'listening' : current));
         });
         room.on(RoomEvent.ParticipantAttributesChanged, (changed: Record<string, string>) => {
+          if (stale() || roomRef.current !== room) return;
           const next = AGENT_STATE[changed['lk.agent.state'] ?? ''];
           if (next && !finishedRef.current) setStatus(next);
         });
@@ -116,10 +128,12 @@ export function useLiveCall(videoRef: RefObject<HTMLVideoElement | null>) {
           if (!room.canPlaybackAudio) room.startAudio().catch(() => undefined);
         });
         room.on(RoomEvent.Disconnected, () => {
+          if (stale() || roomRef.current !== room) return;
           const elapsed = (Date.now() - startedAtRef.current) / 1000;
           finish(elapsed >= session.sessionSeconds - 5 ? 'limit' : 'person-left');
         });
         room.registerTextStreamHandler('lk.transcription', async (reader, participantInfo) => {
+          if (stale() || roomRef.current !== room) return;
           const attrs = reader.info.attributes ?? {};
           const text = await reader.readAll();
           const id = attrs['lk.segment_id'] || reader.info.id;
@@ -135,9 +149,16 @@ export function useLiveCall(videoRef: RefObject<HTMLVideoElement | null>) {
         });
 
         await room.connect(session.serverUrl, session.participantToken);
+        if (stale()) { await room.disconnect().catch(()=>undefined); return; }
+        agentTimerRef.current = setTimeout(() => {
+          setError('The worker did not join in 20 seconds. Check that it is running, then try again.');
+          setStatus('error');
+          finish('error');
+        }, 20_000);
         metricsRef.current.connectedMs = Date.now() - startedAtRef.current;
         room.startAudio().catch(() => undefined);
         const publication = await room.localParticipant.setMicrophoneEnabled(true);
+        if (stale()) { await room.disconnect().catch(()=>undefined); return; }
         micTrackSid = publication?.trackSid;
 
         // The worker enforces the limit. This countdown only informs.
@@ -146,7 +167,7 @@ export function useLiveCall(videoRef: RefObject<HTMLVideoElement | null>) {
         timerRef.current = setInterval(() => {
           const left = Math.max(0, Math.round((endsAt - Date.now()) / 1000));
           setRemainingSeconds(left);
-          if (left === 0) finish('limit');
+          if (left === 0 && timerRef.current) { clearInterval(timerRef.current); timerRef.current=setInterval(()=>finish('limit'),15000); }
         }, 1000);
       } catch (err) {
         setError(String(err));
@@ -158,11 +179,8 @@ export function useLiveCall(videoRef: RefObject<HTMLVideoElement | null>) {
   );
 
   useEffect(
-    () => () => {
-      finishedRef.current = true;
-      cleanup();
-    },
-    [cleanup],
+    () => () => { attemptRef.current += 1; finish('person-left'); cleanup(); },
+    [cleanup, finish],
   );
 
   return { status, error, remainingSeconds, transcript, call, start, stop: () => finish('person-left') };

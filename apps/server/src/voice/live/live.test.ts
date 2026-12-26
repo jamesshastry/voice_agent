@@ -129,6 +129,8 @@ import { SentenceQueue } from '../sentences.js';
 test('worker timings stay on the worker clock', () => {
   const s = summarizeWorker([
     { at: 700, name: 'face_ready' },
+    { at: 750, name: 'agent_state', data: { state: 'speaking' } },
+    { at: 900, name: 'agent_state', data: { state: 'listening' } },
     { at: 1000, name: 'user_state', data: { state: 'speaking' } },
     { at: 2000, name: 'user_state', data: { state: 'listening' } },
     { at: 2100, name: 'user_final' },

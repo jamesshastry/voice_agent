@@ -42,7 +42,7 @@ export function bootstrapMedianCi(
   seed = 1,
 ): [number, number] | null {
   const finite = values.filter(Number.isFinite);
-  if (finite.length === 0) return null;
+  if (finite.length < 5) return null;
   const random = seededRandom(seed);
   const medians: number[] = [];
   for (let i = 0; i < iterations; i += 1) {
@@ -80,7 +80,7 @@ export function pairwiseMedianDifference(
   const finiteB = b.filter(Number.isFinite);
   const medianA = percentile(finiteA, 0.5);
   const medianB = percentile(finiteB, 0.5);
-  if (medianA === null || medianB === null) {
+  if (medianA === null || medianB === null || finiteA.length < 5 || finiteB.length < 5) {
     return { medianDiff: null, ci95: null, significant: false };
   }
 

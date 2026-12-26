@@ -7,11 +7,12 @@ export class SentenceQueue {
     this.pending += token;
     const out: string[] = [];
     for (;;) {
-      const match = this.pending.match(/^[\s\S]*?[.!?](?=\s+[A-Z"']|\s*$)/);
+      const guarded = this.pending.replace(/\b(Dr|Mr|Mrs|Ms|Prof|e\.g|i\.e|U\.S)\./g, (m) => m.replaceAll('.', '\u0000'));
+      const match = guarded.match(/^[\s\S]*?[.!?](?=\s+[A-Z"']|\s*$)/);
       // A sentence at the very end might still grow, so wait for more text
       // unless enough has piled up that silence would cost more.
       if (!match || (match[0].length === this.pending.length && this.pending.length < 180)) break;
-      out.push(match[0].trim());
+      out.push(this.pending.slice(0, match[0].length).trim());
       this.pending = this.pending.slice(match[0].length).trimStart();
       if (!this.pending) break;
     }

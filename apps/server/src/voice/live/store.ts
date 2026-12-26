@@ -22,6 +22,7 @@ export async function reserveLiveSession(input: {
   participant: string;
   roomName: string;
   recordingOptIn: boolean;
+  isTest?: boolean;
   now?: Date;
 }): Promise<Reservation> {
   const now = input.now ?? new Date();
@@ -68,6 +69,7 @@ export async function reserveLiveSession(input: {
           workerRegion: input.settings.workerRegion,
           reservedMicros: reservation,
           recordingOptIn: input.recordingOptIn,
+          isTest: input.isTest ?? false,
           createdAt: now,
         },
         select: { id: true },
@@ -91,6 +93,7 @@ export async function endLiveSession(input: {
   sessionId: string; endReason: string; transcript?: unknown; metrics?: Record<string, number>;
 }): Promise<boolean> {
   return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "LiveSession" WHERE id = ${input.sessionId} FOR UPDATE`;
     const session = await tx.liveSession.findUnique({ where: { id: input.sessionId }, select: { endedAt: true, metrics: true } });
     if (!session || session.endedAt) return false;
     const box = metricBox(session.metrics);
@@ -107,6 +110,7 @@ export async function endLiveSession(input: {
 
 export async function saveWorkerMetrics(sessionId: string, worker: unknown, costMicros: number): Promise<boolean> {
   return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "LiveSession" WHERE id = ${sessionId} FOR UPDATE`;
     const session = await tx.liveSession.findUnique({ where: { id: sessionId }, select: { metrics: true } });
     if (!session) return false;
     const box = metricBox(session.metrics);

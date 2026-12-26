@@ -123,13 +123,13 @@ export default defineAgent({
     session.on(voice.AgentSessionEventTypes.OverlappingSpeech, () => trace.mark('overlapping_speech'));
     session.on(voice.AgentSessionEventTypes.Error, () => trace.mark('error'));
 
-    let reported = false;
-    const report = async (reason: string) => {
-      if (reported) return;
-      reported = true;
+    let reporting: Promise<void> | null = null;
+    const report = (reason: string): Promise<void> => {
+      reporting ??= (async () => {
       trace.mark('close', { reason });
-      try {
-        await fetch(`${cfg.apiUrl}/api/experiments/live/sessions/${encodeURIComponent(meta.sessionId)}/worker-metrics`, {
+      for (let attempt = 0; attempt < 3; attempt++) {
+       try {
+        const response = await fetch(`${cfg.apiUrl}/api/experiments/live/sessions/${encodeURIComponent(meta.sessionId)}/worker-metrics`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -141,9 +141,15 @@ export default defineAgent({
           body: JSON.stringify({ events: trace.all(), durationMs: Date.now() - dispatchedAt }),
           signal: AbortSignal.timeout(10_000),
         });
-      } catch (err) {
-        logger.warn({ error: String(err), sessionId: meta.sessionId }, 'worker metrics did not save');
+        if (response.ok) return;
+        logger.warn({ status: response.status, attempt, sessionId: meta.sessionId }, 'worker metrics refused');
+       } catch (err) {
+        logger.warn({ error: String(err), attempt, sessionId: meta.sessionId }, 'worker metrics did not save');
+       }
+       await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
       }
+      })();
+      return reporting;
     };
     session.on(voice.AgentSessionEventTypes.Close, (event) => {
       logger.info({ reason: event.reason, sessionId: meta.sessionId, provider: meta.provider }, 'live session closed');

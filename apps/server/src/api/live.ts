@@ -154,9 +154,10 @@ export const liveRoutes: FastifyPluginAsync = async (app) => {
       reservation = await reserveLiveSession({
         arm,
         settings,
-        participant: body.participant,
+        participant: body.participant.trim().replace(/\s+/g, ' '),
         roomName,
         recordingOptIn: false,
+        isTest: body.testCall,
       });
     } catch (err) {
       // Caps fail closed: a silent database means no call.
@@ -234,9 +235,10 @@ export const liveRoutes: FastifyPluginAsync = async (app) => {
     const body = ratingSchema.parse(req.body ?? {});
     const session = await prisma.liveSession.findUnique({
       where: { id },
-      select: { provider: true, transcript: true, rating: true },
+      select: { provider: true, transcript: true, rating: true, endedAt: true, status: true },
     });
     if (!session) return reply.status(404).send({ error: 'That live call does not exist.' });
+    if (!session.endedAt || session.status !== 'ENDED') return reply.status(409).send({ error: 'That call did not finish cleanly, so it cannot be rated.' });
     if (session.rating) return reply.status(409).send({ error: 'That call already has a rating.' });
     let transcript: Array<{ role: string; text: string }> = [];
     try {

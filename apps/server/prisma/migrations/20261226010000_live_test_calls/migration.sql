@@ -1,0 +1,1 @@
+ALTER TABLE "LiveSession" ADD COLUMN "isTest" BOOLEAN NOT NULL DEFAULT false;

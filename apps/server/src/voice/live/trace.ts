@@ -46,6 +46,8 @@ export function summarizeWorker(events: LiveEvent[]): WorkerSummary {
   const ordered = [...events].sort((a, b) => a.at - b.at);
   const responseMs: number[] = [];
   let userStoppedAt: number | null = null;
+  let heardFinal = false;
+  let seenAgent = false;
   let agentSpeaking = false;
   let interruptions = 0;
   let finalsSinceAgent = 0;
@@ -58,6 +60,7 @@ export function summarizeWorker(events: LiveEvent[]): WorkerSummary {
     }
     if (event.name === 'user_state' && event.data?.state === 'listening') userStoppedAt = event.at;
     if (event.name === 'user_final') {
+      heardFinal = true;
       finalsSinceAgent += 1;
       if (finalsSinceAgent > 1) splitTurns += 1;
     }
@@ -65,10 +68,12 @@ export function summarizeWorker(events: LiveEvent[]): WorkerSummary {
       agentSpeaking = event.data?.state === 'speaking';
       if (agentSpeaking) {
         finalsSinceAgent = 0;
-        if (userStoppedAt !== null && event.at >= userStoppedAt) {
+        if (seenAgent && heardFinal && userStoppedAt !== null && event.at >= userStoppedAt) {
           responseMs.push(event.at - userStoppedAt);
           userStoppedAt = null;
+          heardFinal = false;
         }
+        seenAgent = true;
       }
     }
   }

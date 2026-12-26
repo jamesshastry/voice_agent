@@ -24,6 +24,7 @@ export interface SessionLike {
   rating: string | null;
   reservedMicros: number;
   costMicros?: number | null;
+  isTest?: boolean;
   workerRegion: string;
 }
 
@@ -53,7 +54,7 @@ export function skippedScriptSteps(transcript: Array<{ role: string; text: strin
   const said = transcript.filter((turn) => turn.role === 'user');
   const skipped: string[] = [];
   if (said.length < 2) skipped.push('interruption');
-  if (said.length < 3) skipped.push('long pause', 'hard name', 'impossible request');
+  if (said.length < 4) skipped.push('long pause', 'hard name', 'impossible request');
   return skipped;
 }
 
@@ -62,6 +63,9 @@ export interface ArmResults {
   provider: string;
   calls: number;
   people: number;
+  ratedPeople: number;
+  failedCalls: number;
+  workerCoverage: number;
   ratings: number;
   whole: number | null;
   voice: number | null;
@@ -87,7 +91,7 @@ export function compareArms(sessions: SessionLike[]): {
   winner: string | null;
   warning: string | null;
 } {
-  const ended = sessions.filter((session) => session.status === 'ENDED');
+  const ended = sessions.filter((session) => session.status === 'ENDED' && !session.isTest);
   const byArm = new Map<string, SessionLike[]>();
   for (const session of ended) byArm.set(session.arm, [...(byArm.get(session.arm) ?? []), session]);
 
@@ -105,7 +109,10 @@ export function compareArms(sessions: SessionLike[]): {
       arm,
       provider: group[0]?.provider ?? '',
       calls: group.length,
-      people: new Set(group.map((s) => s.participant)).size,
+      people: new Set(group.map((s) => s.participant.trim().toLowerCase())).size,
+      ratedPeople: new Set(group.filter((s)=>s.rating).map((s)=>s.participant.trim().toLowerCase())).size,
+      failedCalls: sessions.filter((s)=>s.arm===arm && s.status==='FAILED' && !s.isTest).length,
+      workerCoverage: group.length ? worker.length/group.length : 0,
       ratings: ratings.length,
       whole: score('whole'),
       voice: score('voice'),
@@ -128,16 +135,18 @@ export function compareArms(sessions: SessionLike[]): {
   });
 
   // Faces compete with faces. The control stays out of the ranking.
-  const faces = arms.filter((arm) => arm.provider !== 'none' && arm.whole !== null);
-  const people = new Set(ended.map((s) => s.participant)).size;
-  const enough = people >= 3 && faces.length >= 2 && faces.every((arm) => arm.calls >= 5);
+  const faces = arms.filter((arm) => arm.provider !== 'none');
+  const people = new Set(ended.map((s) => s.participant.trim().toLowerCase())).size;
+  const ranked=[...faces].sort((a,b)=>(b.whole??-1)-(a.whole??-1));
+  const tie=ranked.length>=2 && ranked[0]?.whole===ranked[1]?.whole;
+  const enough = faces.length >= 2 && !tie && faces.every((arm) => arm.calls >= 5 && arm.ratings >= 5 && arm.ratedPeople >= 3);
   return {
     arms: arms.sort((a, b) => a.arm.localeCompare(b.arm)),
     winner: enough
-      ? ([...faces].sort((a, b) => (b.whole ?? 0) - (a.whole ?? 0))[0]?.arm ?? null)
+      ? (ranked[0]?.arm ?? null)
       : null,
     warning: enough
       ? null
-      : `No winner yet. The plan asks for at least three people and five calls per face, and this is ${people} ${people === 1 ? 'person' : 'people'} so far.`,
+      : `No winner yet${tie ? ', because the leading faces tie' : ''}. Every face needs five rated calls from at least three people.`,
   };
 }

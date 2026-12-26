@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { prisma } from '../db/client.js';
-import { hashSeed, pairwiseMedianDifference, summarizeDistribution } from './stats.js';
+import { hashSeed, pairwiseMedianDifference, percentile, summarizeDistribution } from './stats.js';
 import type { DerivedTurnMetrics } from './metrics.js';
 import type { ExperimentManifest } from './types.js';
 
@@ -38,20 +38,20 @@ export function recommendationLines(rows: readonly Row[]): string[] {
   const summary = arms.map((arm) => {
     const group = rows.filter((r) => r.arm === arm);
     const delays = group.map((r) => r.metrics.e2eLatencyMs).filter(isNumber).sort((a,b)=>a-b);
-    return { arm, n: group.length, median: delays.length ? delays[Math.floor(delays.length/2)] as number : null,
+    return { arm, n: group.length, valid: delays.length, missing: group.length-delays.length, median: percentile(delays,0.5),
       errors: group.reduce((n,r)=>n+(r.metrics.errorCount??0),0),
       wins: [...new Set(group.map(r=>r.scenario))].filter((scenario) => {
         const rivals = rows.filter(r=>r.scenario===scenario);
         const best = Math.min(...rivals.map(r=>r.metrics.e2eLatencyMs ?? Infinity));
         return group.some(r=>r.scenario===scenario && r.metrics.e2eLatencyMs===best);
       }).length };
-  }).filter((a)=>a.median!==null).sort((a,b)=>(a.median??0)-(b.median??0));
-  const best = summary[0];
+  }).sort((a,b)=>(a.median??Infinity)-(b.median??Infinity));
+  const best = summary.find((a)=>a.median!==null);
   if (!best) return ['', '## Recommendation', '', 'No arm produced first audio, so there is nothing to recommend.'];
-  const small = summary.some((a)=>a.n < 5);
+  const small = summary.some((a)=>a.valid < 5 || a.missing / Math.max(1,a.n) > 0.1 || a.errors > 0);
   return ['', '## Recommendation', '',
-    small ? `Too early to choose. ${best.arm} was fastest here, but at least one arm has fewer than five turns.` : `Use ${best.arm} for the next test. It had the fastest typical delay.`,
-    '', ...summary.map((a)=>`- ${a.arm}: ${a.n} turns, typical delay ${format(a.median)} ms, won ${a.wins} scene${a.wins===1?'':'s'}, ${a.errors} errors.`),
+    small ? `Too early to choose. ${best.arm} was fastest among turns that produced audio, but an arm has too few valid turns, missing audio, or errors.` : `Use ${best.arm} for the next test. It had the fastest typical delay.`,
+    '', ...summary.map((a)=>`- ${a.arm}: ${a.valid} of ${a.n} turns produced audio (${a.missing} missing), typical delay ${format(a.median)} ms, won ${a.wins} scene${a.wins===1?'':'s'}, ${a.errors} errors.`),
     '', 'Delay is not the whole decision. Check the listening votes before you buy anything, because a fast voice can still sound wrong.',
     '', 'Caveat: replay uses recorded turns on this machine and network. A live browser or phone path can rank differently.',
     '', 'Next experiment: repeat the same scenes on another day, then take the two best arms into live calls.'];

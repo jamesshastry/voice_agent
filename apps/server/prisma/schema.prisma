@@ -259,6 +259,7 @@ model LiveSession {
   reservedMicros Int
   costMicros     Int?
   recordingOptIn Boolean   @default(false)
+  isTest         Boolean   @default(false)
   endReason      String?   // "limit" | "person-left" | "error" | ...
   transcript     String?   // JSON string
   metrics        String?   // JSON string; every timing names its clock
