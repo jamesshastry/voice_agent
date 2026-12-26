@@ -168,6 +168,34 @@ Replay fixtures live under [fixtures/scenarios](fixtures/scenarios). The default
 
 Provider-gated arms are skipped by the server when their optional API keys are missing.
 
+## Live Avatars
+
+The live page at `/experiments/live` lets a person talk to Anam or to voice
+only, with the same brain, voice, and script. It shows what is ready, what a
+call can cost, and which keys are missing, so adding a face should not need a
+code change. The plan is [docs/13-live-avatar-experiments.md](docs/13-live-avatar-experiments.md).
+
+A worker runs the call, because a web server can't sit and wait for rooms.
+Locally, that's one more command:
+
+```bash
+npm run worker:install
+npm run dev          # server and web
+npm run dev:worker   # LiveKit worker, in another terminal
+```
+
+On a host, the shape is two pieces. Vercel can run the console and API, while
+LiveKit Cloud runs `apps/voice-worker`, because serverless functions don't
+wait for jobs. Set `LIVE_API_URL` on the worker to the deployed API, and note
+the worker region next to any delay you report.
+
+Keep the deployment private. There's no login by design, so anyone who can
+open the link can spend your provider minutes. Caps still refuse calls when a
+day or a monthly budget is spent, and they refuse when the database is quiet.
+
+Nothing gets recorded. The transcript and timings stay in `LiveSession`.
+Ratings, rival faces, and the comparison report come next.
+
 ## Quality Checks
 
 Run typecheck:

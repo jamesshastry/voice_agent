@@ -16,6 +16,7 @@ import { twilioVoiceRoutes } from './api/twilio-voice.js';
 import { twilioSmsRoutes } from './api/twilio-sms.js';
 import { mediaStreamRoutes } from './api/media-stream.js';
 import { experimentRoutes } from './api/experiments.js';
+import { liveRoutes } from './api/live.js';
 import { conversationRoutes } from './api/conversations.js';
 
 import { startTaskWorker, stopTaskWorker } from './orchestration/TaskWorker.js';
@@ -67,6 +68,7 @@ async function bootstrap(): Promise<void> {
   await app.register(twilioSmsRoutes);
   await app.register(mediaStreamRoutes);
   await app.register(experimentRoutes);
+  await app.register(liveRoutes);
 
   // Background workers
   startTaskWorker();

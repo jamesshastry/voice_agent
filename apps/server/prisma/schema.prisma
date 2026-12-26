@@ -203,6 +203,7 @@ model ExperimentRun {
 
   turns ExperimentTurnMetric[]
   votes ListeningVote[]
+  liveSessions LiveSession[]
 }
 
 model ExperimentTurnMetric {
@@ -237,4 +238,38 @@ model ListeningVote {
   run ExperimentRun @relation(fields: [runId], references: [id], onDelete: Cascade)
 
   @@index([runId, scenario])
+}
+
+// One live call a person had with one arm. A run groups calls later, so
+// runId stays optional for now. Ratings live here, not on ListeningVote,
+// because rating a call is not choosing between two clips.
+model LiveSession {
+  id             String    @id @default(cuid())
+  runId          String?
+  arm            String    // "live-anam" | "live-none" | ...
+  provider       String    // "anam" | "none" | ...
+  participant    String    // a name the person typed; there are no accounts
+  order          Int?      // call order for this person, once runs group calls
+  roomName       String    @unique
+  status         String    @default("RESERVED") // RESERVED|RUNNING|ENDED|FAILED
+  sessionSeconds Int
+  workerRegion   String
+  // Money is reserved at worst case before the call, in one statement with
+  // the cap checks. Billed cost settles later, because providers lag.
+  reservedMicros Int
+  costMicros     Int?
+  recordingOptIn Boolean   @default(false)
+  endReason      String?   // "limit" | "person-left" | "error" | ...
+  transcript     String?   // JSON string
+  metrics        String?   // JSON string; every timing names its clock
+  rating         String?   // JSON string, filled in after the call
+  createdAt      DateTime  @default(now())
+  startedAt      DateTime?
+  endedAt        DateTime?
+
+  run ExperimentRun? @relation(fields: [runId], references: [id], onDelete: SetNull)
+
+  @@index([participant, createdAt])
+  @@index([provider, createdAt])
+  @@index([status, createdAt])
 }

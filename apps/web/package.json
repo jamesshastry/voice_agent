@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "livekit-client": "^2.26.3",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "react-router-dom": "^6.28.0"

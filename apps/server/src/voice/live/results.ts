@@ -1,0 +1,127 @@
+// Comparing live calls, without claiming more than the sample can support.
+//
+// Voice only is a floor for delay, not a rival product. It feels faster
+// partly because there's no face to disappoint.
+
+export interface LiveRating {
+  whole: number;
+  voice: number;
+  /** Null for voice only. There was no face to judge. */
+  face: number | null;
+  idle: number | null;
+  lipSync: number | null;
+  notes: string;
+  /** Script steps the transcript shows, filled in by the server. */
+  skipped: string[];
+}
+
+export interface SessionLike {
+  arm: string;
+  provider: string;
+  participant: string;
+  status: string;
+  metrics: string | null;
+  rating: string | null;
+  reservedMicros: number;
+  workerRegion: string;
+}
+
+const parse = <T>(raw: string | null): T | null => {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+};
+
+export function median(values: number[]): number | null {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2
+    ? (sorted[middle] as number)
+    : ((sorted[middle - 1] as number) + (sorted[middle] as number)) / 2;
+}
+
+const average = (values: number[]): number | null =>
+  values.length ? Number((values.reduce((a, b) => a + b, 0) / values.length).toFixed(2)) : null;
+
+/** What the transcript can't show. We flag it instead of assuming it happened. */
+export function skippedScriptSteps(transcript: Array<{ role: string; text: string }>): string[] {
+  const said = transcript.filter((turn) => turn.role === 'user');
+  const skipped: string[] = [];
+  if (said.length < 2) skipped.push('interruption');
+  if (said.length < 3) skipped.push('long pause', 'hard name', 'impossible request');
+  return skipped;
+}
+
+export interface ArmResults {
+  arm: string;
+  provider: string;
+  calls: number;
+  people: number;
+  ratings: number;
+  whole: number | null;
+  voice: number | null;
+  face: number | null;
+  idle: number | null;
+  lipSync: number | null;
+  medianFirstAudioMs: number | null;
+  medianFirstVideoMs: number | null;
+  medianDurationMs: number | null;
+  reservedUsd: number;
+  regions: string[];
+}
+
+export function compareArms(sessions: SessionLike[]): {
+  arms: ArmResults[];
+  winner: string | null;
+  warning: string | null;
+} {
+  const ended = sessions.filter((session) => session.status === 'ENDED');
+  const byArm = new Map<string, SessionLike[]>();
+  for (const session of ended) byArm.set(session.arm, [...(byArm.get(session.arm) ?? []), session]);
+
+  const arms: ArmResults[] = [...byArm.entries()].map(([arm, group]) => {
+    const ratings = group.map((s) => parse<LiveRating>(s.rating)).filter(Boolean) as LiveRating[];
+    const metrics = group
+      .map((s) => parse<Record<string, number>>(s.metrics))
+      .filter(Boolean) as Array<Record<string, number>>;
+    const pick = (key: string) =>
+      metrics.map((m) => m[key]).filter((v): v is number => typeof v === 'number');
+    const score = (key: 'whole' | 'voice' | 'face' | 'idle' | 'lipSync') =>
+      average(ratings.map((r) => r[key]).filter((v): v is number => typeof v === 'number'));
+    return {
+      arm,
+      provider: group[0]?.provider ?? '',
+      calls: group.length,
+      people: new Set(group.map((s) => s.participant)).size,
+      ratings: ratings.length,
+      whole: score('whole'),
+      voice: score('voice'),
+      face: score('face'),
+      idle: score('idle'),
+      lipSync: score('lipSync'),
+      medianFirstAudioMs: median(pick('firstAudioMs')),
+      medianFirstVideoMs: median(pick('firstVideoMs')),
+      medianDurationMs: median(pick('durationMs')),
+      reservedUsd: Number((group.reduce((sum, s) => sum + s.reservedMicros, 0) / 1_000_000).toFixed(2)),
+      regions: [...new Set(group.map((s) => s.workerRegion))],
+    };
+  });
+
+  // Faces compete with faces. The control stays out of the ranking.
+  const faces = arms.filter((arm) => arm.provider !== 'none' && arm.whole !== null);
+  const people = new Set(ended.map((s) => s.participant)).size;
+  const enough = people >= 3 && faces.length >= 2 && faces.every((arm) => arm.calls >= 5);
+  return {
+    arms: arms.sort((a, b) => a.arm.localeCompare(b.arm)),
+    winner: enough
+      ? ([...faces].sort((a, b) => (b.whole ?? 0) - (a.whole ?? 0))[0]?.arm ?? null)
+      : null,
+    warning: enough
+      ? null
+      : `No winner yet. The plan asks for at least three people and five calls per face, and this is ${people} ${people === 1 ? 'person' : 'people'} so far.`,
+  };
+}

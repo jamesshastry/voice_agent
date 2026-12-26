@@ -1,0 +1,33 @@
+{
+  "name": "@voice-agent/voice-worker",
+  "version": "0.1.0",
+  "private": true,
+  "description": "LiveKit worker for live avatar experiments: one brain and voice, many faces",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsx --test \"src/**/*.test.ts\"",
+    "dev": "tsx --env-file=../../.env src/agent.ts dev",
+    "start": "node dist/agent.js start",
+    "download-files": "node dist/agent.js download-files"
+  },
+  "dependencies": {
+    "@livekit/agents": "1.11.1",
+    "@livekit/agents-plugin-anam": "1.11.1",
+    "@livekit/agents-plugin-deepgram": "1.11.1",
+    "@livekit/agents-plugin-elevenlabs": "1.11.1",
+    "@livekit/agents-plugin-openai": "1.11.1",
+    "@livekit/rtc-node": "1.2.3",
+    "openai": "6.49.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3"
+  }
+}

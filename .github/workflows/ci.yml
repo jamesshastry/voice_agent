@@ -33,3 +33,9 @@ jobs:
       - run: npm test
 
       - run: npm run build
+
+      # The live worker stands alone, because LiveKit Cloud deploys it on
+      # its own and its libraries clash with the server's.
+      - run: npm --prefix apps/voice-worker ci
+
+      - run: npm run worker:check

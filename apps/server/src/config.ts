@@ -24,9 +24,31 @@ const schema = z.object({
 
   DEEPGRAM_API_KEY: z.string().optional(),
   ELEVENLABS_API_KEY: z.string().optional(),
+  // Chaijai and the LiveKit plugin use this shorter name.
+  ELEVEN_API_KEY: z.string().optional(),
   ELEVENLABS_VOICE_ID: z.string().optional(),
   CARTESIA_API_KEY: z.string().optional(),
   ANTHROPIC_API_KEY: z.string().optional(),
+
+  // Live avatar experiments. All optional: a missing key skips a provider
+  // with a plain reason. Numbers stay as text here, and live/settings.ts
+  // gives them safe limits.
+  LIVEKIT_URL: z.string().optional(),
+  LIVEKIT_API_KEY: z.string().optional(),
+  LIVEKIT_API_SECRET: z.string().optional(),
+  LIVE_AVATAR_AGENT_NAME: z.string().optional(),
+  LIVE_AVATAR_WORKER_REGION: z.string().optional(),
+  LIVE_LLM_SECRET: z.string().optional(),
+  VOICE_LLM_SECRET: z.string().optional(),
+  ANAM_API_KEY: z.string().optional(),
+  ANAM_AVATAR_ID: z.string().optional(),
+  LEMONSLICE_API_KEY: z.string().optional(),
+  BEY_API_KEY: z.string().optional(),
+  TAVUS_API_KEY: z.string().optional(),
+  LIVE_AVATAR_SESSION_SECONDS: z.string().optional(),
+  LIVE_AVATAR_DAILY_CALLS: z.string().optional(),
+  LIVE_AVATAR_DAILY_CALLS_PER_PERSON: z.string().optional(),
+  LIVE_AVATAR_MONTHLY_BUDGET_USD: z.string().optional(),
 
   TWILIO_ACCOUNT_SID: z.string().min(1),
   TWILIO_AUTH_TOKEN: z.string().min(1),
