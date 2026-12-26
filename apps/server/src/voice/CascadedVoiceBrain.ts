@@ -2,13 +2,15 @@ import type { AgentDef } from '../agents/types.js';
 import { MetricsCollector } from './metrics.js';
 import { SentenceQueue } from './sentences.js';
 import type { VoiceBrain, VoiceBrainCallbacks } from './types.js';
-import type { LlmProvider, SttProvider, TtsProvider } from './providers/types.js';
+import { getTool, getToolsByName } from '../tools/index.js';
+import type { ChatMessage, LlmProvider, SttProvider, TtsProvider } from './providers/types.js';
 
 export class CascadedVoiceBrain implements VoiceBrain {
   private readonly inputChunks: Buffer[] = [];
   private readonly metrics = new MetricsCollector();
   private cancelled = false;
   private controller = new AbortController();
+  private readonly history: ChatMessage[] = [];
 
   constructor(
     private readonly opts: {
@@ -63,19 +65,30 @@ export class CascadedVoiceBrain implements VoiceBrain {
         }
       });
     };
-    const llm = await this.opts.llm.streamChat({
-      systemPrompt: this.opts.agent.buildSystemPrompt(),
-      messages: [{ role: 'user', content: stt.text }],
-      signal: this.controller.signal,
-      onToken: (token) => {
-        if (!sawFirstToken) {
-          sawFirstToken = true;
-          this.opts.callbacks.onMetric(this.metrics.mark('llm_first_token', { provider: this.opts.llm.id }));
-        }
-        this.opts.callbacks.onTranscriptDelta('agent', token);
-        for (const sentence of queue.push(token)) speak(sentence);
-      },
-    });
+    this.history.push({ role:'user', content:stt.text });
+    const tools=getToolsByName(this.opts.agent.tools).map(t=>({name:t.name,description:t.description,parameters:t.parameters??{type:'object',additionalProperties:true}}));
+    let llm:any;
+    for (let round=0; round<4; round++) {
+      llm = await this.opts.llm.streamChat({
+        systemPrompt: this.opts.agent.buildSystemPrompt(), messages:[...this.history], tools,
+        signal:this.controller.signal,
+        onToken:(token)=>{
+          if(!sawFirstToken){sawFirstToken=true;this.opts.callbacks.onMetric(this.metrics.mark('llm_first_token',{provider:this.opts.llm.id}));}
+          this.opts.callbacks.onTranscriptDelta('agent',token);
+          for(const sentence of queue.push(token)) speak(sentence);
+        },
+      });
+      this.history.push({role:'assistant',content:llm.text,toolCalls:llm.toolCalls});
+      if (!llm.toolCalls?.length) break;
+      for (const call of llm.toolCalls) {
+        this.opts.callbacks.onToolCalled?.(call.name,call.args);
+        this.opts.callbacks.onMetric(this.metrics.mark('tool_called',{name:call.name}));
+        let result:unknown;
+        try { const tool=getTool(call.name); result=await tool.execute(tool.schema.parse(call.args),{userId:'experiment'}); }
+        catch(err){ result={error:String(err)}; }
+        this.history.push({role:'tool',toolCallId:call.id,content:JSON.stringify(result)});
+      }
+    }
     this.opts.callbacks.onMetric(this.metrics.mark('llm_last_token', { provider: this.opts.llm.id, inputTokens: llm.inputTokens ?? 0, outputTokens: llm.outputTokens ?? 0 }));
     for (const sentence of queue.flush()) speak(sentence);
     await speakChain;

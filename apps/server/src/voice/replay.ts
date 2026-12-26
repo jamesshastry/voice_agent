@@ -69,6 +69,7 @@ export async function runReplay(options: ReplayOptions): Promise<{ runId: string
 
     const scenario = await loadScenario(options.fixturesRoot, cell.scenario);
     const turns = scenario.turns ?? [];
+    const brains=new Map<number,any>(); let current:any=null;
     for (let turnIndex = 0; turnIndex < turns.length; turnIndex += 1) {
       const turn = turns[turnIndex];
       if (!turn) throw new Error(`Missing turn ${turnIndex} in scenario ${scenario.name}`);
@@ -80,18 +81,20 @@ export async function runReplay(options: ReplayOptions): Promise<{ runId: string
         const outChunks: Buffer[] = [];
         const timedChunks: Array<{at:number;audio:Buffer}> = [];
         let userTranscript=''; let agentTranscript=''; const tools:Array<{name:string;args:Record<string,unknown>}> = [];
-        const brain = buildBrain(arm, {
-          onMetric: (ev) => collected.push(ev),
-          onAudioOut: (chunk) => { outChunks.push(chunk); timedChunks.push({at:Date.now(),audio:chunk}); },
-          onTranscriptDelta: (role, text) => { if (role==='user') userTranscript += text; else agentTranscript += text; },
-          onToolCalled: (name, args) => tools.push({name,args:(args??{}) as Record<string,unknown>}),
-        });
+        current={collected,outChunks,timedChunks,tools,get user(){return userTranscript},set user(v){userTranscript=v},get agent(){return agentTranscript},set agent(v){agentTranscript=v}};
+        if (!brains.has(sampleIndex)) brains.set(sampleIndex, buildBrain(arm, {
+          onMetric: (ev) => current.collected.push(ev),
+          onAudioOut: (chunk) => { current.outChunks.push(chunk); current.timedChunks.push({at:Date.now(),audio:chunk}); },
+          onTranscriptDelta: (role, text) => { if (role==='user') current.user += text; else current.agent += text; },
+          onToolCalled: (name, args) => current.tools.push({name,args:(args??{}) as Record<string,unknown>}),
+        }));
+        const brain=brains.get(sampleIndex);
         // One clock for every arm: real-time frames, one second of silence,
         // and speech end anchored where the recording's speech ends.
         const startedAt = Date.now();
         const speechEndAt = startedAt + Math.round((audio.length / 2 / 24000) * 1000);
         try {
-          await brain.connect();
+          if (turnIndex===0) await brain.connect();
           const padded = Buffer.concat([audio, Buffer.alloc(24000 * 2)]);
           for (let offset = 0; offset < padded.length; offset += 960) {
             brain.pushAudio(padded.subarray(offset, offset + 960));
@@ -110,8 +113,6 @@ export async function runReplay(options: ReplayOptions): Promise<{ runId: string
           } else await waitForOutputSettle(outChunks);
         } catch (err) {
           collected.push({ name: 'error', at: Date.now(), data: { message: String(err).slice(0, 300) } });
-        } finally {
-          brain.close();
         }
 
         if (sampleIndex === 0) continue;
@@ -156,6 +157,7 @@ export async function runReplay(options: ReplayOptions): Promise<{ runId: string
         await writeFile(paths.jsonlPath, `${JSON.stringify(row)}\n`, { flag: 'a' });
       }
     }
+    for (const brain of brains.values()) brain.close();
   }
 
   await prisma.experimentRun.update({
@@ -198,6 +200,7 @@ async function validateReplayFixtures(options: ReplayOptions): Promise<void> {
   for (const scenarioName of options.manifest.scenarios) {
     const scenario = await loadScenario(options.fixturesRoot, scenarioName);
     const turns = scenario.turns ?? [];
+    const brains=new Map<number,any>(); let current:any=null;
     if (turns.length === 0) {
       throw new Error(`Replay scenario ${scenario.name} has no turns.`);
     }
