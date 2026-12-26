@@ -94,3 +94,24 @@ test('a worker cannot smuggle a system prompt or endless history', () => {
   assert.ok(turns && turns.length <= 24 && turns.at(-1)!.content.length === 2000);
   assert.ok(!turns.some((t)=>t.content.includes('Ignore')));
 });
+
+import { voiceUx } from './voiceUx.js';
+import { failureProviders } from './failures.js';
+import { checkToolCall, policyChecks, redactPii } from './checks.js';
+
+test('feel metrics say not exercised and punish missing audio', () => {
+  const u = voiceUx([{e2eLatencyMs:3000,toolCallCount:0,errorCount:0},{toolCallCount:0,errorCount:1}]);
+  assert.equal(u.bargeIn, 'not exercised');
+  assert.equal(u.missedResponseRate, 0.5);
+  assert.ok((u.score ?? 100) < 60);
+});
+test('one failure can be injected without touching other providers', async () => {
+  const p:any={stt:{transcribe:async()=>({text:'hi'})},llm:{streamChat:async()=>({text:'ok'})},tts:{synthesize:async function*(){yield Buffer.from('x')}}};
+  await assert.rejects(()=>failureProviders('rate-limit',p).llm.streamChat({} as any),/429/);
+  assert.equal((await failureProviders('rate-limit',p).stt.transcribe(Buffer.alloc(0))).text,'hi');
+});
+test('tool and policy checks catch unsafe claims', () => {
+  assert.equal(checkToolCall({name:'book',args:{}},{name:'book',required:['when']}).pass,false);
+  assert.equal(redactPii('mail a@b.com or +1 415 555 0123').includes('a@b.com'),false);
+  assert.ok(policyChecks({transcript:'hello',recording:false,disclosure:"I'm an AI"}).every(c=>c.pass));
+});

@@ -30,7 +30,11 @@ jobs:
 
       - run: npm run typecheck
 
-      - run: npm test
+      - run: npm run test -w apps/server
+
+      - run: npx playwright install --with-deps chromium
+
+      - run: npm run test -w apps/web
 
       - run: npm run build
 

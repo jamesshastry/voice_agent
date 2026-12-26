@@ -9,6 +9,7 @@ import { RealtimeVoiceBrain } from './RealtimeVoiceBrain.js';
 import { getLlmProvider, getSttProvider, getTtsProvider } from './providers/registry.js';
 import { fixturePath, loadScenario } from './scenarios.js';
 import type { ArmConfig, ExperimentManifest, RunPaths, VoiceBrain } from './types.js';
+import { failureProviders, type FailureProfile } from './failures.js';
 import { decodeWavToPcm16Mono24k, encodePcm16MonoWav } from './wav.js';
 
 export interface ReplayOptions {
@@ -166,13 +167,9 @@ function buildBrain(
   };
   if (arm.architecture === 'cascaded') {
     if (!arm.stt || !arm.llm || !arm.tts) throw new Error(`Cascaded arm missing providers: ${arm.id}`);
-    return new CascadedVoiceBrain({
-      agent,
-      stt: getSttProvider(arm.stt),
-      llm: getLlmProvider(arm.llm),
-      tts: getTtsProvider(arm.tts),
-      callbacks,
-    });
+    const profile = (process.env.EXPERIMENT_FAILURE || 'none') as FailureProfile;
+    const providers = failureProviders(profile, { stt: getSttProvider(arm.stt), llm: getLlmProvider(arm.llm), tts: getTtsProvider(arm.tts) });
+    return new CascadedVoiceBrain({ agent, ...providers, callbacks });
   }
   return new RealtimeVoiceBrain({
     agent,

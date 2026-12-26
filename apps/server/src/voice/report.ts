@@ -1,6 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { prisma } from '../db/client.js';
 import { hashSeed, pairwiseMedianDifference, percentile, summarizeDistribution } from './stats.js';
+import { voiceUx } from './voiceUx.js';
 import type { DerivedTurnMetrics } from './metrics.js';
 import type { ExperimentManifest } from './types.js';
 
@@ -52,6 +53,7 @@ export function recommendationLines(rows: readonly Row[]): string[] {
   return ['', '## Recommendation', '',
     small ? `Too early to choose. ${best.arm} was fastest among turns that produced audio, but an arm has too few valid turns, missing audio, or errors.` : `Use ${best.arm} for the next test. It had the fastest typical delay.`,
     '', ...summary.map((a)=>`- ${a.arm}: ${a.valid} of ${a.n} turns produced audio (${a.missing} missing), typical delay ${format(a.median)} ms, won ${a.wins} scene${a.wins===1?'':'s'}, ${a.errors} errors.`),
+    '', ...summary.map((a)=>{ const u=voiceUx(rows.filter(r=>r.arm===a.arm).map(r=>r.metrics)); return `- ${a.arm} feel: score ${u.score ?? 'n/a'} (${u.weights}), dead air ${u.deadAirRate===null?'n/a':Math.round(u.deadAirRate*100)+'%'}, missed ${Math.round(u.missedResponseRate*100)}%, barge-in ${u.bargeIn}.`; }),
     '', 'Delay is not the whole decision. Check the listening votes before you buy anything, because a fast voice can still sound wrong.',
     '', 'Caveat: replay uses recorded turns on this machine and network. A live browser or phone path can rank differently.',
     '', 'Next experiment: repeat the same scenes on another day, then take the two best arms into live calls.'];
