@@ -50,3 +50,5 @@ apps/server/src/db/generated/
 runs/
 
 env
+.vercel
+.env*
